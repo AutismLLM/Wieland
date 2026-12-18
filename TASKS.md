@@ -183,6 +183,8 @@ Plan: `spec/GO-STACK.md`.
       *Done when:* a staged change to `gate-elixir-bad/lib/bad.ex` passes the pre-commit and blocks with `WIELAND_SKIP=/dev/null`. — verified 2026-12-18: rc 0 / rc 1.
 - [x] **12. Work per edit proportional to the edit.** Hook: TypeScript runs oxlint `--type-check` on the edited file instead of a project-wide `tsc`; Go lints only the edited packages; every hook tool runs in a systemd scope capped at 2G / 90 s (killed clippy reports "not gated" instead of passing silently). Commit/CI: `tsc --incremental` with the cache in `~/.cache/wieland/tsbuildinfo/`. Pre-commit defaults to `block` under `~/projects`. Second opinions: Gemini Neon and Fable.
       *Done when:* a type error in the edited file still blocks on edit; an edit in the ~1M-line monorepo is cheap; commit still runs the full check. — verified 2026-12-18: `[tsc TS2345]` blocked in 0.32 s (CI case `gate-ts-bad/src/typed.ts`); one file in the ~1M-line monorepo 3.4 s (was 15+ min / 8.7 GB); `gate --all` wrote the tsbuildinfo cache; systemd cap stops a process at RuntimeMaxSec (exit 143); temp repo outside the root skipped, bad commit under the root blocked.
+- [x] **13. Per-rule summary.** `gate --all`/`--file` ends with blocking and advice counts per rule, most first, so a full check of a large codebase shows the size of each problem.
+      *Done when:* a unit test pins the format and `gate --all` on a fixture prints it. — verified 2026-12-18.
 - [ ] **9. Later: Antigravity and standalone Pi CLI.** Owner wants both added later. Pre-commit covers them meanwhile. Check whether `agy` has a hook system; standalone Pi reuses `hooks/pi/wieland.ts` in `~/.pi/agent/extensions/`.
 
 ---

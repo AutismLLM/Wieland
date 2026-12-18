@@ -224,8 +224,29 @@ pub fn print_report(report: &Report) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         eprint!("{}", format_violations(&report.blocking));
+        eprint!("{}", format_summary(&report.blocking, &report.advice));
         ExitCode::FAILURE
     }
+}
+
+pub fn format_summary(blocking: &[Violation], advice: &[Violation]) -> String {
+    let mut out = String::new();
+    for (label, list) in [("blocking", blocking), ("advice", advice)] {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for v in list {
+            *counts.entry(v.rule_id.as_str()).or_default() += 1;
+        }
+        if counts.is_empty() {
+            continue;
+        }
+        let mut sorted: Vec<(&str, usize)> = counts.into_iter().collect();
+        sorted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        out.push_str(&format!("gate: {label} by rule:\n"));
+        for (rule, count) in sorted {
+            out.push_str(&format!("  {count:>6}  {rule}\n"));
+        }
+    }
+    out
 }
 
 pub fn format_advice(advice: &[Violation]) -> String {
@@ -369,4 +390,29 @@ fn git_files(args: &[&str]) -> Vec<String> {
 
 pub fn path_matches(changed: &str, violation: &str) -> bool {
     changed.ends_with(violation) || violation.ends_with(changed)
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    fn finding(rule: &str) -> Violation {
+        Violation {
+            file: "a.ts".into(),
+            line: 1,
+            rule_id: rule.into(),
+            title: String::new(),
+            statement: String::new(),
+        }
+    }
+
+    #[test]
+    fn summary_counts_per_rule_most_first() {
+        let blocking = vec![finding("b"), finding("a"), finding("b")];
+        let advice = vec![finding("c")];
+        assert_eq!(
+            format_summary(&blocking, &advice),
+            "gate: blocking by rule:\n       2  b\n       1  a\ngate: advice by rule:\n       1  c\n"
+        );
+    }
 }
