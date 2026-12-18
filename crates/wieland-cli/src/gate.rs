@@ -41,6 +41,9 @@ pub fn project_language(start: &Path) -> Option<(Language, PathBuf)> {
         if current.join("go.mod").is_file() {
             return Some((Language::Go, current.to_path_buf()));
         }
+        if current.join("mix.exs").is_file() {
+            return Some((Language::Elixir, current.to_path_buf()));
+        }
         dir = current.parent();
     }
     None
@@ -48,6 +51,7 @@ pub fn project_language(start: &Path) -> Option<(Language, PathBuf)> {
 
 pub fn run(rules_dir: &str, args: &[String]) -> ExitCode {
     let mut scope = Scope::All;
+    let mut fail_open = false;
     let mut files: Vec<String> = Vec::new();
     let mut collecting_files = false;
     for arg in args {
@@ -61,9 +65,10 @@ pub fn run(rules_dir: &str, args: &[String]) -> ExitCode {
             "--staged" => scope = Scope::Staged,
             "--changed" => scope = Scope::Changed,
             "--file" => collecting_files = true,
+            "--fail-open" => fail_open = true,
             other => {
                 eprintln!(
-                    "gate: unknown flag `{other}` (expected --all|--staged|--changed|--file <paths>)"
+                    "gate: unknown flag `{other}` (expected --all|--staged|--changed|--file <paths>|--fail-open)"
                 );
                 return ExitCode::FAILURE;
             }
@@ -74,63 +79,88 @@ pub fn run(rules_dir: &str, args: &[String]) -> ExitCode {
     }
 
     if matches!(scope, Scope::Staged | Scope::Changed) {
-        return run_git_scope(rules_dir, &scope);
+        return run_git_scope(rules_dir, &scope, fail_open);
     }
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
-        Err(err) => {
-            eprintln!("gate: current directory: {err}");
-            return ExitCode::FAILURE;
-        }
+        Err(err) => return infra_failure(&format!("current directory: {err}"), fail_open),
     };
     match check_project(rules_dir, &cwd, &scope) {
         Ok(mut report) => {
             match crate::project_checks::for_project(&cwd) {
                 Ok(found) => report.blocking.extend(found),
-                Err(err) => {
-                    eprintln!("gate: {err}");
-                    return ExitCode::FAILURE;
-                }
+                Err(err) => return infra_failure(&err, fail_open),
             }
             print_report(&report)
         }
-        Err(err) => {
-            eprintln!("gate: {err}");
-            ExitCode::FAILURE
-        }
+        Err(err) => infra_failure(&err, fail_open),
     }
 }
 
-fn run_git_scope(rules_dir: &str, scope: &Scope) -> ExitCode {
+fn infra_failure(message: &str, fail_open: bool) -> ExitCode {
+    eprintln!("gate: {message}");
+    if !fail_open {
+        return ExitCode::FAILURE;
+    }
+    eprintln!("gate: could not run the gate; not blocking (--fail-open)");
+    log_infra_failure(message);
+    ExitCode::SUCCESS
+}
+
+fn log_infra_failure(message: &str) {
+    use std::io::Write;
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let dir = Path::new(&home).join(".wieland");
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
+    let line = format!("{seconds} {cwd} gate: {}\n", message.replace('\n', " "));
+    let appended = std::fs::create_dir_all(&dir).and_then(|()| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("infra.log"))?
+            .write_all(line.as_bytes())
+    });
+    if let Err(err) = appended {
+        eprintln!("gate: could not write ~/.wieland/infra.log: {err}");
+    }
+}
+
+fn run_git_scope(rules_dir: &str, scope: &Scope, fail_open: bool) -> ExitCode {
     let top = git_files(&["rev-parse", "--show-toplevel"])
         .into_iter()
         .next()
         .map(PathBuf::from);
     let Some(top) = top else {
-        eprintln!("gate: not inside a git repository");
-        return ExitCode::FAILURE;
+        return infra_failure("not inside a git repository", fail_open);
     };
+    let skip = crate::hook::skip_list();
     let sources: Vec<(PathBuf, Language)> = scope_files(scope)
         .unwrap_or_default()
         .into_iter()
         .map(|f| top.join(f))
         .filter(|p| p.is_file())
+        .filter(|p| !crate::hook::is_skipped(p, &skip))
         .filter_map(|p| {
             let language = crate::hook::language_of(&p.to_string_lossy())?;
             Some((p, language))
         })
         .collect();
     if sources.is_empty() {
-        println!("gate: no Rust, TypeScript or Go files in scope");
+        println!("gate: no Rust, TypeScript, Go or Elixir files in scope");
         return ExitCode::SUCCESS;
     }
     let staged: Vec<PathBuf> = sources.iter().map(|(p, _)| p.clone()).collect();
     let project_blocks = match crate::project_checks::for_paths(&staged) {
         Ok(found) => found,
-        Err(err) => {
-            eprintln!("gate: {err}");
-            return ExitCode::FAILURE;
-        }
+        Err(err) => return infra_failure(&err, fail_open),
     };
     match crate::hook::check_sources(rules_dir, &sources) {
         Ok((mut blocking, advice)) => {
@@ -146,10 +176,7 @@ fn run_git_scope(rules_dir: &str, scope: &Scope) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        Err(err) => {
-            eprintln!("gate: {err}");
-            ExitCode::FAILURE
-        }
+        Err(err) => infra_failure(&err, fail_open),
     }
 }
 
@@ -172,6 +199,7 @@ pub fn check_project(rules_dir: &str, start: &Path, scope: &Scope) -> Result<Rep
         }
         Language::Typescript => gate_typescript::check(Path::new(rules_dir), &root, scope)?,
         Language::Go => crate::gate_go::check(Path::new(rules_dir), &root, scope)?,
+        Language::Elixir => crate::gate_elixir::check(Path::new(rules_dir), &root, scope)?,
     };
     report.language = Some(language);
     Ok(report)
@@ -243,7 +271,7 @@ pub fn check(
         .map(|d| (format!("clippy::{}", d.lint), d))
         .collect();
 
-    let mut cmd = Command::new("cargo");
+    let mut cmd = crate::tools::tool_command("cargo");
     cmd.current_dir(project);
     cmd.args(["clippy", "--message-format=json", "--quiet"]);
     cmd.arg("--");
@@ -253,6 +281,12 @@ pub fn check(
     let output = cmd
         .output()
         .map_err(|err| format!("failed to run cargo clippy: {err}"))?;
+    if output.status.code().is_none() {
+        return Err(
+            "cargo clippy was stopped before it finished (over the edit budget?); not gated"
+                .to_string(),
+        );
+    }
 
     let scope_files = scope_files(scope);
 

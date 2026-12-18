@@ -11,8 +11,8 @@ mod deny_set;
 mod packs;
 
 pub use deny_set::{
-    DenyLint, Detector, Level, deny_set, golangci_linters, golangci_yml, oxlint_rules,
-    oxlintrc_json, tsconfig_flags,
+    DenyLint, Detector, Level, credo_checks, credo_exs, deny_set, golangci_linters, golangci_yml,
+    oxlint_rules, oxlintrc_json, tsconfig_flags,
 };
 pub use packs::{load_pack, pack_root, render_packs};
 
@@ -139,6 +139,7 @@ pub(crate) fn pack_title(language: Language) -> &'static str {
         Language::Rust => "Wieland",
         Language::Typescript => "Wieland TypeScript",
         Language::Go => "Wieland Go",
+        Language::Elixir => "Wieland Elixir",
     }
 }
 
@@ -262,6 +263,7 @@ pub(crate) fn detect_line(rule: &Rule) -> String {
             rule.detect.oxlint, rule.detect.tsconfig
         ),
         Language::Go => format!("detect: golangci={:?}", rule.detect.golangci),
+        Language::Elixir => format!("detect: credo={:?}", rule.detect.credo),
     }
 }
 

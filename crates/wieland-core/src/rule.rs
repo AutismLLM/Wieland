@@ -64,16 +64,23 @@ pub enum Language {
     Rust,
     Typescript,
     Go,
+    Elixir,
 }
 
 impl Language {
-    pub const ALL: [Language; 3] = [Language::Rust, Language::Typescript, Language::Go];
+    pub const ALL: [Language; 4] = [
+        Language::Rust,
+        Language::Typescript,
+        Language::Go,
+        Language::Elixir,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Language::Rust => "rust",
             Language::Typescript => "typescript",
             Language::Go => "go",
+            Language::Elixir => "elixir",
         }
     }
 
@@ -86,6 +93,7 @@ impl Language {
             Language::Rust => None,
             Language::Typescript => Some("typescript"),
             Language::Go => Some("go"),
+            Language::Elixir => Some("elixir"),
         }
     }
 
@@ -94,6 +102,7 @@ impl Language {
             Language::Rust => "detect.clippy",
             Language::Typescript => "detect.oxlint or detect.tsconfig",
             Language::Go => "detect.golangci",
+            Language::Elixir => "detect.credo",
         }
     }
 }
@@ -110,6 +119,8 @@ pub struct Detect {
     #[serde(default)]
     pub golangci: Vec<String>,
     #[serde(default)]
+    pub credo: Vec<String>,
+    #[serde(default)]
     pub grep: Vec<String>,
     #[serde(default)]
     pub ast_query: Option<String>,
@@ -121,6 +132,7 @@ impl Detect {
             && self.oxlint.is_empty()
             && self.tsconfig.is_empty()
             && self.golangci.is_empty()
+            && self.credo.is_empty()
             && self.grep.is_empty()
             && self.ast_query.is_none()
     }
@@ -134,6 +146,7 @@ impl Detect {
             Language::Rust => !self.clippy.is_empty(),
             Language::Typescript => !self.oxlint.is_empty() || !self.tsconfig.is_empty(),
             Language::Go => !self.golangci.is_empty(),
+            Language::Elixir => !self.credo.is_empty(),
         }
     }
 
@@ -150,6 +163,9 @@ impl Detect {
         }
         if language != Language::Go && !self.golangci.is_empty() {
             out.push("golangci");
+        }
+        if language != Language::Elixir && !self.credo.is_empty() {
+            out.push("credo");
         }
         out
     }
@@ -168,6 +184,7 @@ pub struct Rule {
     pub language: Language,
     pub ts_version: Option<String>,
     pub go_version: Option<String>,
+    pub elixir_version: Option<String>,
     pub rust_edition: String,
     pub msrv: Option<String>,
     pub reviewed: Option<String>,

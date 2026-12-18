@@ -77,6 +77,11 @@ fn gate_and_respond(args: &[String]) -> Option<ExitCode> {
         }
         paths = edited_paths(&input);
     }
+    let skip = skip_list();
+    paths.retain(|p| !is_skipped(&absolute(p), &skip));
+    if paths.is_empty() {
+        return None;
+    }
     let project_blocks = match crate::project_checks::for_paths(&paths) {
         Ok(found) => found,
         Err(err) => {
@@ -100,6 +105,7 @@ fn gate_and_respond(args: &[String]) -> Option<ExitCode> {
         );
         return None;
     };
+    crate::tools::limit_to_edit_budget();
     match check_sources(&rules_dir.to_string_lossy(), &sources) {
         Ok((mut blocking, advice)) => {
             blocking.extend(project_blocks);
@@ -110,6 +116,41 @@ fn gate_and_respond(args: &[String]) -> Option<ExitCode> {
             respond(agent, &project_blocks, &[])
         }
     }
+}
+
+pub fn skip_list() -> Vec<PathBuf> {
+    let file = match std::env::var_os("WIELAND_SKIP") {
+        Some(file) => PathBuf::from(file),
+        None => match std::env::var_os("HOME") {
+            Some(home) => Path::new(&home).join(".wieland").join("skip"),
+            None => return Vec::new(),
+        },
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    std::fs::read_to_string(file)
+        .map(|text| parse_skip_list(&text, home.as_deref()))
+        .unwrap_or_default()
+}
+
+pub fn parse_skip_list(text: &str, home: Option<&Path>) -> Vec<PathBuf> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            line.trim_end_matches("/**")
+                .trim_end_matches("/*")
+                .trim_end_matches('/')
+        })
+        .filter(|line| !line.is_empty())
+        .map(|line| match (line.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => PathBuf::from(line),
+        })
+        .collect()
+}
+
+pub fn is_skipped(path: &Path, skip: &[PathBuf]) -> bool {
+    skip.iter().any(|prefix| path.starts_with(prefix))
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -231,6 +272,9 @@ pub fn language_of(path: &str) -> Option<Language> {
     if path.ends_with(".go") {
         return Some(Language::Go);
     }
+    if crate::gate_elixir::is_elixir(path) {
+        return Some(Language::Elixir);
+    }
     None
 }
 
@@ -308,6 +352,7 @@ pub fn manifest_for(language: Language) -> &'static str {
         Language::Rust => "Cargo.toml",
         Language::Typescript => "tsconfig.json",
         Language::Go => "go.mod",
+        Language::Elixir => "mix.exs",
     }
 }
 
@@ -344,6 +389,26 @@ pub fn installed_rules_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skip_list_matches_whole_path_components() {
+        let skip = super::parse_skip_list(
+            "# big repos\n\n/srv/monorepo/**\n~/scratch/\n/**\n",
+            Some(std::path::Path::new("/home/u")),
+        );
+        assert_eq!(
+            skip,
+            vec![
+                std::path::PathBuf::from("/srv/monorepo"),
+                std::path::PathBuf::from("/home/u/scratch"),
+            ]
+        );
+        let skipped = |p: &str| super::is_skipped(std::path::Path::new(p), &skip);
+        assert!(skipped("/srv/monorepo/app/v1/apps/server/src/a.ts"));
+        assert!(skipped("/home/u/scratch/main.rs"));
+        assert!(!skipped("/srv/monorepo2/src/a.ts"));
+        assert!(!skipped("/srv/wieland/src/main.rs"));
+    }
+
     use super::*;
 
     fn edited_source_file(hook_json: &str) -> Option<(PathBuf, Language)> {

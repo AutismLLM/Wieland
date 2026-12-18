@@ -23,6 +23,11 @@ cp target/release/wieland-mcp "$HOME/.cargo/bin/wieland-mcp"
 echo "== install corpus -> ~/.wieland/rules =="
 ./target/release/wieland install
 
+echo "== pre-commit hook -> ~/.wieland/hooks/pre-commit =="
+mkdir -p "$HOME/.wieland/hooks"
+cp hooks/pre-commit "$HOME/.wieland/hooks/pre-commit"
+chmod +x "$HOME/.wieland/hooks/pre-commit"
+
 echo "== compile artifacts =="
 ./target/release/wieland compile --all
 
@@ -30,7 +35,7 @@ if command -v npm >/dev/null 2>&1; then
     echo "== pinned TypeScript tools -> $tools/typescript =="
     mkdir -p "$tools/typescript"
     cp tools/typescript/package.json tools/typescript/package-lock.json "$tools/typescript/"
-    (cd "$tools/typescript" && npm ci --no-audit --no-fund --loglevel=error)
+    (cd "$tools/typescript" && npm ci --include=dev --no-audit --no-fund --loglevel=error)
     "$tools/typescript/node_modules/.bin/tsc" --version
     echo "oxlint $("$tools/typescript/node_modules/.bin/oxlint" --version | tr -d "\n" | sed "s/Version: //")"
 else
@@ -52,6 +57,25 @@ else
     echo "== go not found: skipping Go tools (Go gate will report infra failure) =="
 fi
 
+if command -v mix >/dev/null 2>&1; then
+    echo "== pinned Credo escript -> $tools/elixir/credo =="
+    mkdir -p "$tools/elixir"
+    stamp="$(cat tools/elixir/mix.exs tools/elixir/mix.lock $(find tools/elixir/lib -name '*.ex' | sort) | sha256sum | cut -d' ' -f1)"
+    if [ -x "$tools/elixir/credo" ] && [ "$(cat "$tools/elixir/stamp" 2>/dev/null)" = "$stamp" ]; then
+        echo "   pin and custom checks unchanged; skipping build"
+    else
+        rm -rf "$tools/elixir/src"
+        mkdir -p "$tools/elixir/src"
+        cp -r tools/elixir/mix.exs tools/elixir/mix.lock tools/elixir/lib "$tools/elixir/src/"
+        (cd "$tools/elixir/src" && LANG=C.UTF-8 MIX_ENV=prod mix deps.get --only prod >/dev/null && LANG=C.UTF-8 MIX_ENV=prod mix escript.build >/dev/null)
+        cp "$tools/elixir/src/credo" "$tools/elixir/credo"
+        echo "$stamp" > "$tools/elixir/stamp"
+    fi
+    echo "credo $(LANG=C.UTF-8 "$tools/elixir/credo" --version)"
+else
+    echo "== mix not found: skipping Credo (Elixir gate will report infra failure) =="
+fi
+
 install_skill() {
     local from="$1" name="$2"
     local dest="$HOME/.claude/skills/$name"
@@ -71,6 +95,9 @@ if [ -d dist/typescript/claude-code ]; then
 fi
 if [ -d dist/go/claude-code ]; then
     install_skill dist/go/claude-code wieland-go
+fi
+if [ -d dist/elixir/claude-code ]; then
+    install_skill dist/elixir/claude-code wieland-elixir
 fi
 for skill in skills/*/; do
     [ -d "$skill" ] || continue

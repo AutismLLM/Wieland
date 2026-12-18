@@ -2,3 +2,5 @@
 ci/fixtures/*/target/
 **/*.rs.bk
 /dist
+/ci/fixtures/*/_build/
+/tools/elixir/_build/

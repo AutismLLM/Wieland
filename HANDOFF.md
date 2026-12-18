@@ -8,7 +8,7 @@ tracks what's done and what's still undecided so a fresh chat starts cold.
 
 ## State snapshot
 
-- **Standalone repo.** Lives at `/home/nicholas/Wieland` = private GitHub **`AutismLLM/Wieland`**.
+- **Standalone repo.** Development history lives in a private repository; public repositories get snapshot commits.
   Extracted from the `weatherprediction` monorepo via `git subtree split` (8+ commits of real
   history preserved), LFS-stripped. **Work happens here now**; the monorepo copy is stale.
 - **M0–M6 complete + post-M6 hardening.** Corpus = **311 rules**, validates clean, **compile-clean**
@@ -16,14 +16,14 @@ tracks what's done and what's still undecided so a fresh chat starts cold.
 - **Binaries:** `wieland` (validate | compile | gate | **check-examples**) and `wieland-mcp`
   (stdio MCP + `wieland-mcp http`). Corpus path via `WIELAND_RULES` (default `./rules`).
 - **L0 = 10 always-on rules** (~4k tok, budget 5k): ownership/errors/types/async. See CLAUDE.md.
-- **Enforcement = graduated strictness** (Nicholas's steer): foundation is strict (6 deny/gate
+- **Enforcement = graduated strictness** (the owner's steer): foundation is strict (6 deny/gate
   rules → 11 clippy lints hard-block), the other 305 rules advise, hooks don't block. Validated
   end-to-end against throwaway crates; baked into CI as `ci/fixtures/gate-{bad,good}`.
 - **Green gate:** `ci/check.sh` = fmt + clippy -D + test + validate + drift + dogfood-gate +
   gate-integration. Heavy `wieland check-examples` is a separate lane: `ci/check-examples.sh`.
 - **Release:** tag `wieland-corpus-90377841a0af`, reproducible via `checkout + compile --all --check`.
   Re-cut the tag after any corpus change.
-- **Not done:** no skill published, no server deployed. (Autonomy line — needs Nicholas's go.)
+- **Not done:** no skill published, no server deployed. (Autonomy line — needs the owner's go.)
 
 ---
 
@@ -79,4 +79,4 @@ Both still in the corpus.
 1. #6 freshness warning (small, no deps) and #7 `wieland inject-core` (cheap, high-value proactive path).
 2. #9 prelude reconciliation (one editorial edit).
 3. #2' ast-grep backend only when a rule needs it.
-4. Publish the compiled skill / deploy the server — needs Nicholas's go (outward action).
+4. Publish the compiled skill / deploy the server — needs the owner's go (outward action).

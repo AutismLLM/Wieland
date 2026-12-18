@@ -51,6 +51,15 @@ The expensive mistake is writing emitters and tooling against a schema that hasn
   - D10 the `typescript-7-patch-notes` skill ships in this repo with the pack.
   - The Go fields (`go_version`, `detect.golangci`, `categories-go.yaml`) land in the same unfreeze so the schema opens once for both new packs (M8 uses them).
 
+- **2026-12-18 — schema unfreeze (M11, Elixir pack):** `language` gains `elixir`; new optional fields `elixir_version` (required for Elixir) and `detect.credo`. Decisions are E1–E6 in `spec/ELIXIR-STACK.md`:
+  - E1 zero target-project pollution: the detector is a standalone Credo escript pinned to 1.7.19 in `tools/elixir/`, installed to `~/.wieland/tools/elixir`; target projects add no dependency. Tradeoff vs constraint 2: the corpus still needs no tooling and no Rust crate is added.
+  - E2 allow-list config: `dist/elixir/deny-set/credo.exs` lists only the corpus checks, so Credo's defaults never run.
+  - E3 the hook compiles incrementally, and a compile failure is a finding.
+  - E4 three custom Credo checks cover what no stock check does.
+  - E5 honesty invariant: `gate` needs a real `detect.credo` check; the compiler layer is reported as `[elixir compiler]` and never counted as a rule.
+  - E6 every Do example is compile-checked with `elixirc --warnings-as-errors`.
+  - A planning draft named `Credo.Check.Warning.UnusedProcessOperation`; it does not exist in Credo 1.7.19 and was dropped. `Credo.Check.Warning.IExPry` exists and joins `Dbg` and `IoInspect`.
+
 ---
 
 ## Spike-20 selection (fill at M1)
@@ -84,4 +93,4 @@ Coverage: tiers 0/1/2/3 all present (2×T0, 8×T1, 8×T2, 4×T3). Enforceability
 
 ## Note — language-agnostic engine (speculative, not scheduled)
 
-The engine (schema → parse → validate → compile/gate) has nothing Rust-specific in it; only the *rule content* and the *detectors* are. A `wieland` corpus for Go (detectors: `go vet`, `staticcheck`, `golangci-lint`) or TypeScript (`eslint`, `tsc`) would drop into the same compiler and tiers unchanged. Now scheduled as M7 (TypeScript) and M8 (Go). Noted originally so we don't accidentally hard-wire Rust assumptions into `wieland-core`. Keep the core's rule model detector-agnostic (it already is: `detect.clippy` is just a `Vec<String>` of tool-lint names; a future `detect.tool` generalization is the only change needed).
+The engine (schema → parse → validate → compile/gate) has nothing Rust-specific in it; only the *rule content* and the *detectors* are. A `wieland` corpus for Go (detectors: `go vet`, `staticcheck`, `golangci-lint`) or TypeScript (`eslint`, `tsc`) would drop into the same compiler and tiers unchanged. Now scheduled as M7 (TypeScript), M8 (Go) and M11 (Elixir). Noted originally so we don't accidentally hard-wire Rust assumptions into `wieland-core`. Keep the core's rule model detector-agnostic (it already is: `detect.clippy` is just a `Vec<String>` of tool-lint names; a future `detect.tool` generalization is the only change needed).

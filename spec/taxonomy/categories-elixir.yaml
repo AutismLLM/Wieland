@@ -1,0 +1,36 @@
+# Wieland category namespace for the Elixir pack (rules/elixir/).
+# Every Elixir rule's `category` MUST be one `key` below; `prefix` is its id namespace.
+
+version: 1
+
+categories:
+  - key: security
+    prefix: sec
+    summary: "Untrusted input: atoms, shell commands, deserialisation, code evaluation, environment leaks."
+  - key: otp
+    prefix: otp
+    summary: "Processes under supervision, GenServers that never block, decisions apart from effects."
+  - key: errors
+    prefix: err
+    summary: "Tagged tuples for expected failures, raise for bugs, stacktraces kept on reraise."
+  - key: types
+    prefix: type
+    summary: "Structs at boundaries so the gradual type checker sees real shapes."
+  - key: concurrency
+    prefix: conc
+    summary: "Tasks, timeouts, message passing and back-pressure."
+  - key: config
+    prefix: cfg
+    summary: "Runtime configuration over compile-time baking; no Mix in releases."
+  - key: data
+    prefix: data
+    summary: "Immutable data: results used, nil handled, cheap emptiness checks."
+  - key: anti-patterns
+    prefix: anti
+    summary: "Debug leftovers and logic that is always true, always false or does nothing."
+  - key: design
+    prefix: design
+    summary: "Small flat functions, shallow nesting, explicit with chains."
+  - key: testing
+    prefix: test
+    summary: "ExUnit: async where safe, no sleeps, fixtures that match production."

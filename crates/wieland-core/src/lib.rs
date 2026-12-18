@@ -9,8 +9,9 @@ pub mod validate;
 pub use compile::oxlintrc_json as compile_oxlintrc;
 pub use compile::{
     Artifact, CompileError, DenyLint, Detector, L0_TOKEN_BUDGET, Level, Target, approx_tokens,
-    check_drift, corpus_sha, deny_set, golangci_linters, golangci_yml, load_pack, oxlint_rules,
-    pack_language, pack_root, render_all, render_packs, tsconfig_flags, write_artifacts,
+    check_drift, corpus_sha, credo_checks, credo_exs, deny_set, golangci_linters, golangci_yml,
+    load_pack, oxlint_rules, pack_language, pack_root, render_all, render_packs, tsconfig_flags,
+    write_artifacts,
 };
 pub use corpus::{Corpus, CorpusError};
 pub use frontmatter::{parse_rule, section_headings};

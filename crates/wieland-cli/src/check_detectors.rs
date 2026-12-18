@@ -3,7 +3,9 @@ use std::process::{Command, ExitCode};
 
 use std::collections::BTreeSet;
 
-use wieland_core::{Detector, Language, golangci_linters, load_pack, oxlint_rules, tsconfig_flags};
+use wieland_core::{
+    Detector, Language, credo_checks, golangci_linters, load_pack, oxlint_rules, tsconfig_flags,
+};
 
 use crate::tools;
 
@@ -42,6 +44,23 @@ pub fn run(rules_root: &str) -> ExitCode {
                     );
                 }
                 Err(err) => failures.push(format!("go: {err}")),
+            }
+        }
+        Ok(None) => {}
+        Err(err) => failures.push(err.to_string()),
+    }
+    match load_pack(root, Language::Elixir) {
+        Ok(Some(corpus)) => {
+            let checks = credo_checks(&corpus);
+            match check_elixir(&checks) {
+                Ok(()) => {
+                    checked += checks.len();
+                    println!(
+                        "check-detectors: elixir ok ({} credo check(s))",
+                        checks.len()
+                    );
+                }
+                Err(err) => failures.push(format!("elixir: {err}")),
             }
         }
         Ok(None) => {}
@@ -131,7 +150,7 @@ fn check_go(linters: &[Detector]) -> Result<(), String> {
     let dir = tools::scratch_dir("detectors-go")?;
     tools::write(&dir.join("go.mod"), "module probe\n\ngo 1.26\n")?;
     tools::write(&dir.join("probe.go"), "package probe\n")?;
-    let lint = crate::gate_go::run_golangci(&dir, linters)?;
+    let lint = crate::gate_go::run_golangci(&dir, linters, &["./...".to_string()])?;
     let wanted: BTreeSet<String> = linters.iter().map(|d| d.name.clone()).collect();
     if lint.enabled != wanted {
         let extra: Vec<&String> = lint.enabled.difference(&wanted).collect();
@@ -139,6 +158,37 @@ fn check_go(linters: &[Detector]) -> Result<(), String> {
         return Err(format!(
             "golangci-lint enabled {:?} beyond the corpus and lacks {:?}",
             extra, missing
+        ));
+    }
+    Ok(())
+}
+
+fn check_elixir(checks: &[Detector]) -> Result<(), String> {
+    let dir = tools::scratch_dir("detectors-elixir")?;
+    std::fs::create_dir_all(dir.join("lib")).map_err(|e| format!("creating probe lib/: {e}"))?;
+    tools::write(
+        &dir.join("mix.exs"),
+        "defmodule Probe.MixProject do\n  use Mix.Project\n\n  def project, do: [app: :probe, version: \"0.1.0\"]\nend\n",
+    )?;
+    tools::write(
+        &dir.join("lib").join("probe.ex"),
+        "# TODO: a leaked default check would report this line\ndefmodule Probe do\n  def ok, do: :ok\nend\n",
+    )?;
+    let credo = crate::gate_elixir::run_credo(&dir, checks, &[])?;
+    if !credo.undefined_checks.is_empty() {
+        return Err(format!("credo does not know {:?}", credo.undefined_checks));
+    }
+    let wanted: BTreeSet<&str> = checks.iter().map(|d| d.name.as_str()).collect();
+    let leaked: BTreeSet<String> = credo
+        .issues
+        .iter()
+        .filter_map(|i| i.get("check").and_then(serde_json::Value::as_str))
+        .map(|c| c.strip_prefix("Elixir.").unwrap_or(c).to_string())
+        .filter(|c| !wanted.contains(c.as_str()))
+        .collect();
+    if !leaked.is_empty() {
+        return Err(format!(
+            "credo ran {leaked:?}, which the corpus does not name; default checks are leaking in"
         ));
     }
     Ok(())

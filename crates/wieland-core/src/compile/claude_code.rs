@@ -31,6 +31,12 @@ fn skill_text(language: Language) -> SkillText {
             heading: "# Wieland — Go rules",
             intro: "Canonical Go coding rules.",
         },
+        Language::Elixir => SkillText {
+            name: "wieland-elixir",
+            description: "Elixir 1.20 coding rules — untrusted input, OTP supervision, GenServers that never block, tagged tuples, compile-time config, discarded results. Load a rule file from rules/ by id for detail.",
+            heading: "# Wieland — Elixir rules",
+            intro: "Canonical Elixir 1.20 coding rules.",
+        },
     }
 }
 

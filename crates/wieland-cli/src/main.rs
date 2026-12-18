@@ -8,9 +8,11 @@ use wieland_core::{
 
 mod check_detectors;
 mod check_examples;
+mod check_examples_elixir;
 mod check_examples_go;
 mod check_examples_ts;
 mod gate;
+mod gate_elixir;
 mod gate_go;
 mod gate_typescript;
 mod hook;
@@ -79,6 +81,15 @@ fn cmd_check_examples(args: &[String]) -> ExitCode {
     }
     if pack == "all" || pack == "go" {
         match check_examples_go::run(Path::new(&root)) {
+            Ok(clean) => ok &= clean,
+            Err(err) => {
+                eprintln!("check-examples: {err}");
+                ok = false;
+            }
+        }
+    }
+    if pack == "all" || pack == "elixir" {
+        match check_examples_elixir::run(Path::new(&root)) {
             Ok(clean) => ok &= clean,
             Err(err) => {
                 eprintln!("check-examples: {err}");
@@ -205,19 +216,19 @@ fn print_help() {
         "  compile <target>            write one target for every pack (bundle|claude-code|deny-set)"
     );
     println!(
-        "  compile --all               write all targets for every pack (rules/, rules/typescript/, rules/go/)"
+        "  compile --all               write all targets for every pack (rules/, rules/typescript/, rules/go/, rules/elixir/)"
     );
     println!("  compile --all --check       drift gate: fail if dist/ is stale");
     println!("  compile deny-set            emit dist/deny-set/ (clippy.toml + [lints] table)");
     println!(
-        "  gate [--all|--staged|--changed|--file <paths>]  run clippy deny-set, map lint->rule id"
+        "  gate [--all|--staged|--changed|--file <paths>] [--fail-open]  run the deny-set, map finding->rule id; --fail-open: tool failures warn, exit 0"
     );
     println!(
         "  hook [--agent claude|codex|cursor|gemini|pi] [--path <file>]  gate the edited file(s); hook JSON on stdin"
     );
     println!("  install [rules-dir]         copy the corpus to ~/.wieland/rules for global use");
     println!(
-        "  check-examples [--pack rust|typescript|go]  compile-check the Do blocks of every pack"
+        "  check-examples [--pack rust|typescript|go|elixir]  compile-check the Do blocks of every pack"
     );
     println!(
         "  check-detectors [rules-dir] fail if a corpus detector is unknown to the pinned tools"

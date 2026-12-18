@@ -108,11 +108,16 @@ pub fn golangci_linters(corpus: &Corpus) -> Vec<Detector> {
     detectors(corpus, |r| &r.detect.golangci)
 }
 
+pub fn credo_checks(corpus: &Corpus) -> Vec<Detector> {
+    detectors(corpus, |r| &r.detect.credo)
+}
+
 pub fn render(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError> {
     match pack_language(corpus) {
         Language::Rust => render_rust(corpus, sha),
         Language::Typescript => Ok(render_typescript(corpus, sha)),
         Language::Go => Ok(render_go(corpus, sha)),
+        Language::Elixir => Ok(render_elixir(corpus, sha)),
     }
 }
 
@@ -225,6 +230,33 @@ pub fn golangci_yml(linters: &[Detector]) -> String {
     }
     out.push_str("formatters:\n  enable: []\n");
     out
+}
+
+pub fn credo_exs(checks: &[Detector]) -> String {
+    let mut out = String::from(
+        "%{\n  configs: [\n    %{\n      name: \"default\",\n      files: %{\n        included: [\"**/*.{ex,exs}\"],\n        excluded: [~r\"/_build/\", ~r\"/deps/\", ~r\"/node_modules/\"]\n      },\n      strict: true,\n      color: false,\n      checks: %{\n        enabled: [\n",
+    );
+    let lines: Vec<String> = checks
+        .iter()
+        .map(|d| format!("          {{{}, []}}", d.name))
+        .collect();
+    out.push_str(&lines.join(",\n"));
+    out.push_str("\n        ]\n      }\n    }\n  ]\n}\n");
+    out
+}
+
+fn render_elixir(corpus: &Corpus, sha: &str) -> Vec<Artifact> {
+    let checks = credo_checks(corpus);
+    vec![
+        Artifact {
+            rel_path: in_pack(Language::Elixir, "deny-set/credo.exs"),
+            contents: format!("# wieland-corpus: {sha}\n{}", credo_exs(&checks)),
+        },
+        Artifact {
+            rel_path: in_pack(Language::Elixir, "deny-set/rulemap.tsv"),
+            contents: rulemap(sha, "detector", &[("credo::", &checks)]),
+        },
+    ]
 }
 
 fn render_go(corpus: &Corpus, sha: &str) -> Vec<Artifact> {

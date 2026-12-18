@@ -408,3 +408,97 @@ fn project_file_rejects_unknown_keys() {
         wieland_core::parse_project("checks:\n  - name: ui\n    run: x\n    bogus: 1\n").is_err()
     );
 }
+
+const VALID_ELIXIR: &str = r#"---
+id: sec-example
+title: Never turn outside text into new atoms
+category: security
+language: elixir
+elixir_version: "1.20"
+severity: deny
+tier: 3
+enforceability: gate
+detect:
+  credo: [Credo.Check.Warning.UnsafeToAtom]
+sources: [wieland]
+status: stable
+reviewed: "2026-12-18"
+---
+
+## Rule
+Map outside text to atoms through a lookup table.
+
+## Why
+Atoms are never garbage-collected.
+
+## Do
+```elixir
+defmodule Example do
+  def status("open"), do: :open
+end
+```
+
+## Don't
+```elixir
+String.to_atom(input)
+```
+"#;
+
+#[test]
+fn valid_elixir_rule_has_no_findings() {
+    assert!(
+        findings_for(VALID_ELIXIR).is_empty(),
+        "{:?}",
+        findings_for(VALID_ELIXIR)
+    );
+}
+
+#[test]
+fn elixir_rule_without_elixir_version_is_a_finding() {
+    let text = VALID_ELIXIR.replace("elixir_version: \"1.20\"\n", "");
+    assert!(has(&findings_for(&text), "elixir_version is required"));
+}
+
+#[test]
+fn elixir_gate_without_credo_is_a_finding() {
+    let text = VALID_ELIXIR.replace("  credo: [Credo.Check.Warning.UnsafeToAtom]", "  grep: [x]");
+    assert!(has(
+        &findings_for(&text),
+        "requires detect.credo for a elixir rule"
+    ));
+}
+
+#[test]
+fn elixir_rule_with_golangci_is_a_finding() {
+    let text = VALID_ELIXIR.replace(
+        "  credo: [Credo.Check.Warning.UnsafeToAtom]",
+        "  credo: [Credo.Check.Warning.UnsafeToAtom]\n  golangci: [errcheck]",
+    );
+    assert!(has(
+        &findings_for(&text),
+        "a elixir rule may not carry detect.golangci"
+    ));
+}
+
+#[test]
+fn go_rule_with_elixir_version_is_a_finding() {
+    let text = VALID_GO.replace(
+        "go_version: \"1.26\"",
+        "go_version: \"1.26\"\nelixir_version: \"1.20\"",
+    );
+    assert!(has(
+        &findings_for(&text),
+        "only an Elixir rule may carry elixir_version"
+    ));
+}
+
+#[test]
+fn rust_category_on_elixir_rule_is_a_finding() {
+    let text = VALID_ELIXIR
+        .replace("category: security", "category: ownership")
+        .replace("id: sec-example", "id: own-example");
+    assert!(has(
+        &findings_for(&text),
+        "unknown category `ownership` (not in taxonomy/categories-elixir.yaml)"
+    ));
+}

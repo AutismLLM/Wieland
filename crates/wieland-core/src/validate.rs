@@ -114,6 +114,15 @@ pub fn validate_corpus(corpus: &Corpus) -> Vec<Finding> {
                     push("a Go rule may not carry msrv or ts_version".to_string());
                 }
             }
+            Language::Elixir => {
+                check_version(rule.elixir_version.as_deref(), "elixir_version", &mut push);
+                if rule.msrv.is_some() || rule.ts_version.is_some() || rule.go_version.is_some() {
+                    push("an Elixir rule may not carry msrv, ts_version or go_version".to_string());
+                }
+            }
+        }
+        if rule.language != Language::Elixir && rule.elixir_version.is_some() {
+            push("only an Elixir rule may carry elixir_version".to_string());
         }
 
         for foreign in rule.detect.foreign_detectors(rule.language) {

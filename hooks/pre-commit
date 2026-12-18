@@ -1,41 +1,91 @@
 #!/usr/bin/env sh
 # Wieland pre-commit gate.
 #
-# Runs `wieland gate --staged`: groups the staged Rust, TypeScript and Go
-# files by their project (Cargo.toml, tsconfig.json, go.mod), runs each
-# language's gate and blocks the commit if a deny rule trips in a staged
-# file. Works in monorepos with no manifest at the root. See spec/hooks/SPEC.md.
+# Runs `wieland gate --staged --fail-open`: groups the staged Rust, TypeScript
+# and Go files by their project (Cargo.toml, tsconfig.json, go.mod), runs each
+# language's gate and blocks the commit if a deny rule trips in a staged file.
+# Works in monorepos with no manifest at the root. See spec/hooks/SPEC.md.
 #
-# Bypass (use sparingly, e.g. a WIP commit): git commit --no-verify
+# Per repository:
+#   git config wieland.precommit block   -> block on findings
+#   git config wieland.precommit advise  -> report, never block
+#   git config wieland.precommit off     -> skip
+#   unset -> block for repositories under WIELAND_PRECOMMIT_ROOT
+#            (default ~/projects), skip everywhere else (temp repos made
+#            by test suites, clones elsewhere)
+# One commit: git commit --no-verify
+# The gate runs in its own systemd scope capped at WIELAND_PRECOMMIT_TIMEOUT
+# seconds (default 180) and WIELAND_PRECOMMIT_MEMORY (default 4G); hitting a
+# cap stops every process in the scope and lets the commit through.
 #
-# Binary resolution: PATH by default, override with WIELAND_BIN=/path/to/wieland.
-# Rule-corpus resolution (WIELAND_RULES env var, else ./rules) is the
-# binary's own job -- this hook only nudges WIELAND_RULES toward the repo
-# root so it still resolves if git ever runs the hook from an odd cwd.
+# A tool that cannot run (wieland missing, no clippy, tsc failed to start)
+# never blocks: the gate warns and logs to ~/.wieland/infra.log.
+#
+# Install per repository (.git/hooks/pre-commit) or once for every repository
+# by calling it from a global core.hooksPath dispatcher.
 
-set -eu
+set -u
+
+mode=$(git config --get wieland.precommit 2>/dev/null || true)
+if [ -z "$mode" ]; then
+    top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+    case "$top/" in
+        "${WIELAND_PRECOMMIT_ROOT:-$HOME/projects}"/*) mode=block ;;
+    esac
+fi
+case "$mode" in
+    block | advise) ;;
+    *) exit 0 ;;
+esac
+
+for dir in "$HOME/.cargo/bin" "$HOME/go/bin" /usr/local/go/bin; do
+    case ":$PATH:" in
+        *":$dir:"*) ;;
+        *) [ -d "$dir" ] && PATH="$PATH:$dir" ;;
+    esac
+done
+export PATH
 
 WIELAND_BIN="${WIELAND_BIN:-wieland}"
-
 if ! command -v "$WIELAND_BIN" >/dev/null 2>&1; then
-    echo "pre-commit: '$WIELAND_BIN' not found on PATH (set WIELAND_BIN to override)" >&2
-    echo "pre-commit: cannot run the gate -- install wieland or bypass with: git commit --no-verify" >&2
-    exit 1
+    echo "pre-commit: '$WIELAND_BIN' not found on PATH; not gating this commit" >&2
+    exit 0
 fi
 
 if [ -z "${WIELAND_RULES:-}" ]; then
     repo_root=$(git rev-parse --show-toplevel 2>/dev/null || true)
-    if [ -n "$repo_root" ] && [ -d "$repo_root/rules" ]; then
+    if [ -f "$repo_root/spec/schema/rule.schema.yaml" ] && [ -d "$repo_root/rules" ]; then
         WIELAND_RULES="$repo_root/rules"
-        export WIELAND_RULES
+    elif [ -d "$HOME/.wieland/rules" ]; then
+        WIELAND_RULES="$HOME/.wieland/rules"
     fi
+    [ -n "${WIELAND_RULES:-}" ] && export WIELAND_RULES
 fi
 
-echo "pre-commit: running 'wieland gate --staged' (bypass with: git commit --no-verify)"
+cap="${WIELAND_PRECOMMIT_TIMEOUT:-180}"
+mem="${WIELAND_PRECOMMIT_MEMORY:-4G}"
+if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ] && [ "$(id -u)" = 0 ]; then
+    run="systemd-run --scope --quiet --collect --slice=build.slice -p RuntimeMaxSec=$cap -p MemoryMax=$mem -p MemorySwapMax=0 -- nice -n 19"
+elif command -v timeout >/dev/null 2>&1; then
+    run="timeout $cap nice -n 19"
+else
+    run=""
+fi
 
-if "$WIELAND_BIN" gate --staged; then
+$run "$WIELAND_BIN" gate --staged --fail-open
+rc=$?
+case "$rc" in
+    0) exit 0 ;;
+    124 | 137 | 143)
+        echo "pre-commit: Wieland gate hit its limit (${cap}s / $mem); not blocking this commit" >&2
+        exit 0
+        ;;
+esac
+
+if [ "$mode" = "advise" ]; then
+    echo "pre-commit: findings above do not block here (wieland.precommit=advise)" >&2
     exit 0
 fi
 
-echo "pre-commit: blocked -- fix the id + why + fix above, or bypass with: git commit --no-verify" >&2
+echo "pre-commit: blocked by Wieland -- fix the findings above, or bypass once with: git commit --no-verify" >&2
 exit 1

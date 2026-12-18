@@ -111,6 +111,18 @@ Wieland as an open-source project: README for strangers, licence, contribution g
 
 ---
 
+## ☑ M11 — Elixir pack
+Fourth language on the same engine. Rules in `rules/elixir/`, taxonomy `categories-elixir.yaml`, plan in `spec/ELIXIR-STACK.md`. Two blocking layers: `mix compile --warnings-as-errors` (the Elixir 1.20 type checker and compiler warnings) and Credo 1.7.19 pinned as a standalone escript with an allow-list config plus three custom checks (`NoUnsafeBinaryToTerm`, `NoCodeEval`, `NoBareSpawn`). Target projects need no new dependency.
+- Schema grows `language: elixir`, `elixir_version` and `detect.credo`; per-language gate honesty.
+- 24-rule spike: 13 gate, 5 check, 6 judge.
+- `compile --all` emits `dist/elixir/` (core, all, skill `wieland-elixir`, `deny-set/credo.exs`, `deny-set/rulemap.tsv`).
+- `wieland gate` and `wieland hook` pick Elixir from the nearest `mix.exs`; the hook gates `.ex` and `.exs`.
+- `templates/elixir-phoenix/` adds Sobelow and module-boundary checks as project checks.
+
+**Exit:** a bad Elixir edit in a Mix project is blocked by `wieland hook` with a rule id and a fix line (compiler findings as `[elixir compiler]`); a good one passes; the Rust, TypeScript and Go packs are unchanged and `compile --all --check` is clean. **✅ met** (ci/check.sh Elixir gate + hook integration, both layers; Rust/TypeScript/Go artifacts unchanged).
+
+---
+
 ## Speculative (not scheduled — note, don't build)
 - More languages (Python, …) reusing the same engine with language-specific detectors.
 - Rule authoring UI / web rulebook render.

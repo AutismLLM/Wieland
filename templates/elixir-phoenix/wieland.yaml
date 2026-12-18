@@ -1,0 +1,24 @@
+# Copy this file and .credo-boundaries.exs to the root of the Phoenix project.
+#
+# sobelow: Phoenix security scan. Add the dependency once:
+#   {:sobelow, "~> 0.20", only: [:dev, :test], runtime: false}
+# or install it as an escript (no project dependency) and replace "mix sobelow" below with
+# "$HOME/.mix/escripts/sobelow":
+#   mix escript.install hex sobelow
+# --exit medium fails on any finding of Medium confidence or higher; --threshold only filters what
+# is printed. A stock `mix phx.new` app reports Config.CSP (High) until the browser pipeline sets a
+# Content-Security-Policy header.
+#
+# boundaries: forbids core modules (lib/my_app/) from referencing Phoenix or MyAppWeb.
+# Rename my_app, MyApp and MyAppWeb in .credo-boundaries.exs to match the project. The pinned
+# Credo escript lives in ~/.wieland/tools/elixir (installed by ci/install.sh); the project needs no
+# Credo dependency.
+checks:
+  - name: sobelow
+    run: mix sobelow --exit medium --threshold medium --format compact
+    extensions: [.ex, .exs, .heex]
+    paths: [lib/, config/]
+  - name: boundaries
+    run: ~/.wieland/tools/elixir/credo --config-file .credo-boundaries.exs --strict
+    extensions: [.ex]
+    paths: [lib/my_app/]

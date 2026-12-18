@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use wieland_core::{Detector, Language, Level, golangci_linters, golangci_yml, load_pack};
 
@@ -13,12 +13,16 @@ pub struct Lint {
     pub enabled: BTreeSet<String>,
 }
 
-pub fn run_golangci(project: &Path, linters: &[Detector]) -> Result<Lint, String> {
+pub fn run_golangci(
+    project: &Path,
+    linters: &[Detector],
+    targets: &[String],
+) -> Result<Lint, String> {
     let bin = tools::go_bin("golangci-lint")?;
     let dir = tools::scratch_dir("gate-go")?;
     let config = dir.join("golangci.yml");
     tools::write(&config, &golangci_yml(linters))?;
-    let output = std::process::Command::new(&bin)
+    let output = tools::tool_command(&bin)
         .arg("run")
         .arg("-c")
         .arg(&config)
@@ -27,8 +31,8 @@ pub fn run_golangci(project: &Path, linters: &[Detector]) -> Result<Lint, String
             "--max-issues-per-linter=0",
             "--max-same-issues=0",
             "--allow-parallel-runners",
-            "./...",
         ])
+        .args(targets)
         .current_dir(project)
         .output()
         .map_err(|e| format!("running {}: {e}", bin.display()))?;
@@ -80,7 +84,11 @@ pub fn check(rules_root: &Path, project: &Path, scope: &Scope) -> Result<Report,
     if files.as_ref().is_some_and(Vec::is_empty) {
         return Ok(report);
     }
-    let lint = run_golangci(project, &linters)?;
+    let targets = match &files {
+        Some(list) if tools::editing() => packages_of(project, list),
+        _ => vec!["./...".to_string()],
+    };
+    let lint = run_golangci(project, &linters, &targets)?;
     let by_name: HashMap<&str, &Detector> = linters.iter().map(|d| (d.name.as_str(), d)).collect();
     for issue in &lint.issues {
         let linter = issue
@@ -134,4 +142,42 @@ pub fn check(rules_root: &Path, project: &Path, scope: &Scope) -> Result<Report,
         list.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
     }
     Ok(report)
+}
+
+pub fn packages_of(project: &Path, files: &[String]) -> Vec<String> {
+    let mut dirs: BTreeSet<String> = BTreeSet::new();
+    for file in files {
+        let path = PathBuf::from(file);
+        let relative = path.strip_prefix(project).unwrap_or(&path);
+        let dir = relative
+            .parent()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        dirs.insert(if dir.is_empty() {
+            ".".to_string()
+        } else {
+            format!("./{dir}")
+        });
+    }
+    dirs.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edited_files_map_to_their_packages() {
+        let project = Path::new("/m");
+        let files = vec![
+            "/m/pkg/a.go".to_string(),
+            "/m/pkg/b.go".to_string(),
+            "/m/main.go".to_string(),
+            "cmd/x/x.go".to_string(),
+        ];
+        assert_eq!(
+            packages_of(project, &files),
+            vec![".".to_string(), "./cmd/x".to_string(), "./pkg".to_string()]
+        );
+    }
 }

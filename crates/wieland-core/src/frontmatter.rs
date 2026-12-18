@@ -23,6 +23,8 @@ struct FrontMatter {
     ts_version: Option<String>,
     #[serde(default)]
     go_version: Option<String>,
+    #[serde(default)]
+    elixir_version: Option<String>,
     #[serde(default = "default_edition")]
     rust_edition: String,
     #[serde(default)]
@@ -86,6 +88,7 @@ pub fn parse_rule(path: &Path, text: &str) -> Result<Rule, ParseError> {
         language: fm.language,
         ts_version: fm.ts_version,
         go_version: fm.go_version,
+        elixir_version: fm.elixir_version,
         rust_edition: fm.rust_edition,
         msrv: fm.msrv,
         reviewed: fm.reviewed,

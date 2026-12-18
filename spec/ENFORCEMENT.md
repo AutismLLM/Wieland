@@ -123,3 +123,23 @@ Posture matches Rust: a strong foundation (7 oxlint rules and 10 compiler option
 
 `detect.golangci` names linters. golangci-lint has no per-linter warn level, so the gate runs every corpus linter once and decides per finding: a linter owned by a `gate`+`deny` rule blocks (12 linters), the rest advise (5). The compiled `dist/go/deny-set/golangci.yml` keeps every issue (`uniq-by-line: false`) and makes one exclusion: errcheck ignores `(io.ReadCloser).Close`, the deferred close of a body you only read.
 
+---
+
+## Elixir pack (M11)
+
+| Ring | Tool | Catches | LLM can ship a violation? |
+|---|---|---|---|
+| 1 | **`mix compile --warnings-as-errors`** (Elixir 1.20.5 compiler and gradual type checker) | undefined functions, unused variables, deprecations, type violations such as a binary given to `Map.fetch!/2` or a clause that can never match | **No**: reported as `[elixir compiler]` and blocks |
+| 2 | **Credo 1.7.19** (pinned escript) with the allow-list `deny-set/credo.exs` | unsafe `String.to_atom`, unsafe `binary_to_term`, code evaluation, shell commands built from input, bare `spawn`, compile-time config reads, `Mix.env` in runtime code, unused return values, `dbg` and `IO.inspect` left in | only until the gate runs |
+
+`detect.credo` names Credo check modules (stock `Credo.Check.*` and the three custom `Wieland.Credo.*` checks compiled into the same escript). Credo has no per-check warn level, so the gate runs every corpus check once and decides per finding: a check owned by a `gate`+`deny` rule blocks (22 checks), the rest advise (6). The compiled config is an allow-list: only the listed checks run, so Credo's own defaults never add findings. An unknown check name does not fail Credo (it prints `Ignoring an undefined check: X` on stderr and exits 0), so `wieland check-detectors` reads stderr for that line and fails on it.
+
+| `enforceability` | Elixir detector | Can hard-block? |
+|---|---|---|
+| `compiler` | the compiler already rejects it; usually not a rule | n/a |
+| `gate` | `detect.credo` (a check that exists in the pin) | **yes** when `severity: deny` |
+| `check` | `detect.credo`, advice only | no: printed as advice |
+| `judge` | none | no: prompt only |
+
+The compiler layer is not a rule. It blocks on any finding in the edited file and carries no rule id, so no rule can claim it. Sobelow (Phoenix security scan) and module-boundary checks are not corpus rules; they ship as project checks in `templates/elixir-phoenix/wieland.yaml`. Plan and decisions: `spec/ELIXIR-STACK.md`.
+

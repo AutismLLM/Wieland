@@ -34,10 +34,103 @@ pub fn project_tsc(project: &Path) -> Result<PathBuf, String> {
     typescript_bin("tsc")
 }
 
+static EDIT_BUDGET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn limit_to_edit_budget() {
+    EDIT_BUDGET.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn editing() -> bool {
+    EDIT_BUDGET.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn budget_setting(name: &str, default: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| default.to_string())
+}
+
+fn runs_as_root_under_systemd() -> bool {
+    let root = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(2))
+                .map(|euid| euid == "0")
+        })
+        .unwrap_or(false);
+    root && Path::new("/run/systemd/system").is_dir()
+}
+
+pub fn tool_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = if editing() {
+        let seconds = budget_setting("WIELAND_HOOK_TIMEOUT", "90");
+        let memory = budget_setting("WIELAND_HOOK_MEMORY", "2G");
+        if runs_as_root_under_systemd() {
+            let mut wrapped = Command::new("systemd-run");
+            wrapped
+                .args(["--scope", "--quiet", "--collect", "--slice=build.slice"])
+                .args(["-p", &format!("MemoryMax={memory}")])
+                .args(["-p", "MemorySwapMax=0"])
+                .args(["-p", &format!("RuntimeMaxSec={seconds}")])
+                .arg("--")
+                .arg(program);
+            wrapped
+        } else {
+            let mut wrapped = Command::new("timeout");
+            wrapped.args(["-k", "2", &seconds]).arg(program);
+            wrapped
+        }
+    } else {
+        Command::new(program)
+    };
+    if let Some(path) = tool_path() {
+        cmd.env("PATH", path);
+    }
+    cmd
+}
+
+pub fn cache_file(kind: &str, key: &str) -> Result<PathBuf, String> {
+    use std::hash::{Hash, Hasher};
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .ok_or("HOME is not set")?;
+    let dir = base.join("wieland").join(kind);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    Ok(dir.join(format!("{:016x}", hasher.finish())))
+}
+
+fn tool_path() -> Option<std::ffi::OsString> {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let extra = [
+        home.as_ref().map(|h| h.join(".cargo").join("bin")),
+        home.as_ref().map(|h| h.join("go").join("bin")),
+        Some(PathBuf::from("/usr/local/go/bin")),
+    ];
+    let before = dirs.len();
+    for dir in extra.into_iter().flatten() {
+        if dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    if dirs.len() == before {
+        return None;
+    }
+    std::env::join_paths(dirs).ok()
+}
+
 pub fn oxlint_command() -> Result<Command, String> {
     let oxlint = typescript_bin("oxlint")?;
     let tsgolint = typescript_bin("tsgolint")?;
-    let mut cmd = Command::new(oxlint);
+    let mut cmd = tool_command(oxlint);
     cmd.env("OXLINT_TSGOLINT_PATH", tsgolint);
     Ok(cmd)
 }
@@ -50,6 +143,19 @@ pub fn go_bin(name: &str) -> Result<PathBuf, String> {
     } else {
         Err(format!(
             "{} not found (run ci/install.sh to install the pinned Go tools)",
+            path.display()
+        ))
+    }
+}
+
+pub fn elixir_bin(name: &str) -> Result<PathBuf, String> {
+    let root = tools_root().ok_or("HOME is not set")?;
+    let path = root.join("elixir").join(name);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "{} not found (run ci/install.sh to build the pinned Credo escript)",
             path.display()
         ))
     }

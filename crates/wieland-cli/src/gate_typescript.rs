@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use wieland_core::{
     Detector, Language, Level, compile_oxlintrc, load_pack, oxlint_rules, tsconfig_flags,
@@ -38,6 +37,7 @@ pub fn check(rules_root: &Path, project: &Path, scope: &Scope) -> Result<Report,
             .collect::<Vec<_>>()
     });
 
+    let per_edit = tools::editing();
     let mut report = Report {
         checked: rules.len() + flags.len(),
         ..Report::default()
@@ -68,6 +68,9 @@ pub fn check(rules_root: &Path, project: &Path, scope: &Scope) -> Result<Report,
                 );
             }
         }
+        if per_edit {
+            continue;
+        }
         for error in type_errors(&tsc, project, &rel)? {
             if let Some(list) = &files {
                 if !list.iter().any(|f| path_matches(f, &error.file)) {
@@ -79,7 +82,7 @@ pub fn check(rules_root: &Path, project: &Path, scope: &Scope) -> Result<Report,
     }
 
     if files.as_ref().is_none_or(|list| !list.is_empty()) {
-        for (level, violation) in lint(project, &rules, files.as_deref())? {
+        for (level, violation) in lint(project, &rules, files.as_deref(), per_edit, &titles)? {
             push(&mut report, level, violation);
         }
     }
@@ -117,7 +120,7 @@ fn tsconfigs(project: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn show_config(tsc: &Path, project: &Path, config: &str) -> Result<serde_json::Value, String> {
-    let output = Command::new(tsc)
+    let output = crate::tools::tool_command(tsc)
         .args(["-p", config, "--showConfig"])
         .current_dir(project)
         .output()
@@ -150,8 +153,18 @@ pub struct TscError {
 }
 
 fn type_errors(tsc: &Path, project: &Path, config: &str) -> Result<Vec<TscError>, String> {
-    let output = Command::new(tsc)
-        .args(["-p", config, "--noEmit", "--pretty", "false"])
+    let build_info = tools::cache_file("tsbuildinfo", &format!("{}|{config}", project.display()))?;
+    let output = crate::tools::tool_command(tsc)
+        .args([
+            "-p",
+            config,
+            "--noEmit",
+            "--pretty",
+            "false",
+            "--incremental",
+        ])
+        .arg("--tsBuildInfoFile")
+        .arg(&build_info)
         .current_dir(project)
         .output()
         .map_err(|e| format!("running {}: {e}", tsc.display()))?;
@@ -203,16 +216,21 @@ fn lint(
     project: &Path,
     rules: &[Detector],
     files: Option<&[String]>,
+    type_check: bool,
+    titles: &HashMap<String, (String, String)>,
 ) -> Result<Vec<(Level, Violation)>, String> {
-    if rules.is_empty() {
+    if rules.is_empty() && !type_check {
         return Ok(Vec::new());
     }
     let dir = tools::scratch_dir("gate-ts")?;
     let config = dir.join("oxlintrc.json");
     tools::write(&config, &compile_oxlintrc(rules))?;
     let mut cmd = tools::oxlint_command()?;
-    cmd.arg("--type-aware")
-        .arg("-c")
+    cmd.arg("--type-aware");
+    if type_check {
+        cmd.arg("--type-check");
+    }
+    cmd.arg("-c")
         .arg(&config)
         .args(["--format", "json"])
         .current_dir(project);
@@ -241,16 +259,10 @@ fn lint(
         .into_iter()
         .flatten()
     {
-        let Some(name) = diagnostic
+        let code = diagnostic
             .get("code")
             .and_then(serde_json::Value::as_str)
-            .and_then(oxlint_rule_name)
-        else {
-            continue;
-        };
-        let Some(detector) = by_name.get(name.as_str()) else {
-            continue;
-        };
+            .unwrap_or("");
         let file = diagnostic
             .get("filename")
             .and_then(serde_json::Value::as_str)
@@ -263,6 +275,27 @@ fn lint(
             .and_then(|s| s.get("line"))
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0);
+        if let Some(tsc_code) = type_check_code(code) {
+            let message = diagnostic
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let error = TscError {
+                file,
+                line,
+                code: tsc_code,
+                message,
+            };
+            out.push((Level::Error, map_tsc_error(error, titles)));
+            continue;
+        }
+        let Some(name) = oxlint_rule_name(code) else {
+            continue;
+        };
+        let Some(detector) = by_name.get(name.as_str()) else {
+            continue;
+        };
         out.push((
             detector.level,
             Violation {
@@ -277,6 +310,15 @@ fn lint(
     Ok(out)
 }
 
+pub fn type_check_code(code: &str) -> Option<String> {
+    let inner = code.strip_prefix("typescript(")?.strip_suffix(')')?;
+    let digits = inner.strip_prefix("TS")?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(inner.to_string())
+}
+
 pub fn oxlint_rule_name(code: &str) -> Option<String> {
     let (plugin, rest) = code.split_once('(')?;
     let rule = rest.strip_suffix(')')?;
@@ -286,6 +328,16 @@ pub fn oxlint_rule_name(code: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn type_check_codes_are_tsc_codes() {
+        assert_eq!(
+            type_check_code("typescript(TS2345)"),
+            Some("TS2345".to_string())
+        );
+        assert_eq!(type_check_code("typescript(no-floating-promises)"), None);
+        assert_eq!(type_check_code("eslint(no-debugger)"), None);
+    }
 
     #[test]
     fn maps_oxlint_code_to_rule_name() {

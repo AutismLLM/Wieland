@@ -1,5 +1,5 @@
 # Wieland canonical rule schema.
-# Every file in rules/*.md (Rust), rules/typescript/*.md and rules/go/*.md carries YAML frontmatter validated against this.
+# Every file in rules/*.md (Rust), rules/typescript/*.md, rules/go/*.md and rules/elixir/*.md carries YAML frontmatter validated against this.
 # Prose body is for humans; this frontmatter is machine-truth (compilers, MCP, hooks read it).
 $schema: "https://json-schema.org/draft/2020-12/schema"
 $id: "wieland/schema/rule"
@@ -43,7 +43,7 @@ properties:
       check = detectable but noisy/contextual → tier-2 max, advise never block.
       judge = no mechanical detector, design taste → prompt/human only, tier 0/1 by importance.
       Invariant (checked by `wieland validate`): enforceability=gate REQUIRES the language's gate
-      detector (Rust: detect.clippy; TypeScript: detect.oxlint or detect.tsconfig; Go: detect.golangci); and ANY rule at tier 2 or 3 REQUIRES a non-empty detect{} —
+      detector (Rust: detect.clippy; TypeScript: detect.oxlint or detect.tsconfig; Go: detect.golangci; Elixir: detect.credo); and ANY rule at tier 2 or 3 REQUIRES a non-empty detect{} —
       you cannot machine-check or gate what has no detector. tier is chosen from
       enforceability x frequency (see ENFORCEMENT.md).
 
@@ -59,7 +59,7 @@ properties:
 
   language:
     type: string
-    enum: [rust, typescript, go]
+    enum: [rust, typescript, go, elixir]
     default: rust
     description: >
       The pack this rule belongs to. Decides the taxonomy file, the version field and which
@@ -74,6 +74,11 @@ properties:
     type: [string, "null"]
     pattern: "^[0-9]+\\.[0-9]+$"
     description: "Go MAJOR.MINOR the rule was written against. Required when language=go."
+
+  elixir_version:
+    type: [string, "null"]
+    pattern: "^[0-9]+\\.[0-9]+$"
+    description: "Elixir MAJOR.MINOR the rule was written against. Required when language=elixir."
 
   rust_edition:
     type: string
@@ -114,6 +119,10 @@ properties:
         type: array
         items: { type: string }
         description: "golangci-lint linter names, e.g. errcheck. Go only."
+      credo:
+        type: array
+        items: { type: string }
+        description: "Credo check modules, e.g. Credo.Check.Warning.UnsafeToAtom or Wieland.Credo.NoCodeEval. Elixir only."
       grep:
         type: array
         items: { type: string }

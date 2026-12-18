@@ -40,7 +40,7 @@ pub fn run(rules_dir: &str) -> ExitCode {
 }
 
 fn copy_packs(source: &Path, target: &Path) -> Result<(), String> {
-    for language in [Language::Typescript, Language::Go] {
+    for language in [Language::Typescript, Language::Go, Language::Elixir] {
         let Some(dir) = language.pack_dir() else {
             continue;
         };

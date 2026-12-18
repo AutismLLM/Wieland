@@ -1,0 +1,5 @@
+defmodule GateElixirBad.MixProject do
+  use Mix.Project
+
+  def project, do: [app: :gate_elixir_bad, version: "0.1.0", elixir: "~> 1.20", deps: []]
+end

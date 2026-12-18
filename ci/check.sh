@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export WIELAND_SKIP=/dev/null
+
 cd "$(dirname "$0")/.."
 
 echo "== cargo fmt --check =="
@@ -21,6 +23,9 @@ cargo run --quiet -p wieland-cli -- validate rules/typescript
 echo "== wieland validate rules/go =="
 cargo run --quiet -p wieland-cli -- validate rules/go
 
+echo "== wieland validate rules/elixir =="
+cargo run --quiet -p wieland-cli -- validate rules/elixir
+
 echo "== wieland check-detectors (every detector exists in the pinned tools) =="
 cargo run --quiet -p wieland-cli -- check-detectors rules
 
@@ -34,7 +39,10 @@ sed -i 's|  tsconfig: \[erasableSyntaxOnly\]|  tsconfig: [erasableSyntaxOnlyy]|'
 mkdir -p "$seed/linter/go"
 cp rules/go/*.md "$seed/linter/go/"
 sed -i 's|golangci: \[nilnil\]|golangci: [nilnill]|' "$seed/linter/go/err-no-nil-nil.md"
-for case in rule option linter; do
+mkdir -p "$seed/credo/elixir"
+cp rules/elixir/*.md "$seed/credo/elixir/"
+sed -i 's|Credo.Check.Warning.UnsafeToAtom|Credo.Check.Warning.UnsafeToAtomm|' "$seed/credo/elixir/sec-no-unsafe-to-atom.md"
+for case in rule option linter credo; do
     if cargo run --quiet -p wieland-cli -- check-detectors "$seed/$case" >/dev/null 2>&1; then
         echo "FAIL: check-detectors accepted a seeded fake $case"
         exit 1
@@ -47,6 +55,9 @@ cargo run --quiet -p wieland-cli -- check-examples --pack typescript
 
 echo "== check-examples --pack go (every Go Do block passes go vet) =="
 cargo run --quiet -p wieland-cli -- check-examples --pack go
+
+echo "== check-examples --pack elixir (every Elixir Do block compiles with --warnings-as-errors) =="
+cargo run --quiet -p wieland-cli -- check-examples --pack elixir
 
 echo "== wieland compile --all --check (drift gate) =="
 if [ ! -d dist ]; then
@@ -139,6 +150,13 @@ if [ "$hook_rc" -ne 2 ] || ! grep -q "\[async-no-floating-promise\]" <<<"$hook_o
     exit 1
 fi
 echo "ok: hook blocks gate-ts-bad/src/bad.ts (exit 2)"
+typed_out="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/gate-ts-bad/src/typed.ts" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && typed_rc=0 || typed_rc=$?
+if [ "$typed_rc" -ne 2 ] || ! grep -q "\[tsc TS2345\]" <<<"$typed_out"; then
+    echo "FAIL: hook did not block the type error in gate-ts-bad/src/typed.ts per file (got $typed_rc)"
+    echo "$typed_out"
+    exit 1
+fi
+echo "ok: hook blocks the edited file's own type error without a project-wide tsc"
 if ! printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/gate-ts-good/src/good.ts" | WIELAND_RULES="$rules" "$wieland" hook; then
     echo "FAIL: hook blocked gate-ts-good"
     exit 1
@@ -177,6 +195,46 @@ if ! printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$fixtures/g
     exit 1
 fi
 echo "ok: hook passes gate-go-good/good.go"
+
+echo "== Elixir gate and hook integration =="
+ex_bad="$(cd ci/fixtures/gate-elixir-bad && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)" && ex_bad_ok=0 || ex_bad_ok=1
+if [ "$ex_bad_ok" -ne 1 ]; then
+    echo "FAIL: gate passed on gate-elixir-bad"
+    echo "$ex_bad"
+    exit 1
+fi
+for rid in "elixir compiler" sec-no-unsafe-to-atom sec-no-unsafe-exec cfg-no-compile-time-env cfg-no-mix-env-in-runtime err-no-raise-inside-rescue data-no-unused-operation anti-no-dbg-or-inspect sec-safe-binary-to-term sec-no-code-eval otp-no-bare-spawn; do
+    if ! grep -q "\[$rid\]" <<<"$ex_bad"; then
+        echo "FAIL: expected '$rid' in gate output for gate-elixir-bad"
+        echo "$ex_bad"
+        exit 1
+    fi
+done
+echo "ok: gate-elixir-bad blocked by both layers ($(grep -c '\[' <<<"$ex_bad") findings, expected rules present)"
+if ! (cd ci/fixtures/gate-elixir-good && WIELAND_RULES="$rules" "$wieland" gate --all); then
+    echo "FAIL: gate flagged gate-elixir-good"
+    exit 1
+fi
+echo "ok: gate-elixir-good clean"
+hook_out="$(printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$fixtures/gate-elixir-bad/lib/bad.ex" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && hook_rc=0 || hook_rc=$?
+if [ "$hook_rc" -ne 2 ] || ! grep -q "\[sec-no-unsafe-to-atom\]" <<<"$hook_out" || ! grep -q "\[elixir compiler\]" <<<"$hook_out"; then
+    echo "FAIL: hook did not block gate-elixir-bad with exit 2 and both layers (got $hook_rc)"
+    echo "$hook_out"
+    exit 1
+fi
+echo "ok: hook blocks gate-elixir-bad/lib/bad.ex (exit 2, both layers)"
+if ! printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$fixtures/gate-elixir-good/lib/good.ex" | WIELAND_RULES="$rules" "$wieland" hook; then
+    echo "FAIL: hook blocked gate-elixir-good"
+    exit 1
+fi
+echo "ok: hook passes gate-elixir-good/lib/good.ex"
+cursor_ex="$(printf '{"tool_name":"Write","tool_input":"{\\"file_path\\":\\"%s\\"}"}' "$fixtures/gate-elixir-bad/lib/bad.ex" | WIELAND_RULES="$rules" "$wieland" hook --agent cursor)"
+if ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "[sec-no-code-eval]" in d["additional_context"]' "$cursor_ex"; then
+    echo "FAIL: cursor adapter did not return the Elixir finding"
+    echo "$cursor_ex"
+    exit 1
+fi
+echo "ok: cursor adapter on Elixir -> additional_context"
 
 echo "== agent adapters (documented payloads per agent) =="
 cursor_out="$(printf '{"tool_name":"Write","tool_input":"{\\"file_path\\":\\"%s\\"}"}' "$fixtures/gate-go-bad/bad.go" | WIELAND_RULES="$rules" "$wieland" hook --agent cursor)"
