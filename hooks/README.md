@@ -68,7 +68,7 @@ Measured 2026-12-18: one edit to an 88 KB file in a ~1M-line Effect-TS monorepo 
 - Paths listed in `~/.wieland/skip` (or the file named by `WIELAND_SKIP`) are never gated, by the
   hook or by `gate --staged` / pre-commit (CI sets `WIELAND_SKIP=/dev/null`): one
   path per line, `#` comments, `~/` and a trailing `/**` allowed, matched on whole path
-  components. For repositories too big for a full type-check per edit that check themselves.
+  components; an entry ending in `*` (e.g. `app/wt-*`) matches any name starting with that text. For repositories too big for a full type-check per edit that check themselves.
 
 ## Install
 

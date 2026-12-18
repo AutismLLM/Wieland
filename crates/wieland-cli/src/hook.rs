@@ -150,7 +150,13 @@ pub fn parse_skip_list(text: &str, home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 pub fn is_skipped(path: &Path, skip: &[PathBuf]) -> bool {
-    skip.iter().any(|prefix| path.starts_with(prefix))
+    skip.iter().any(|prefix| {
+        let text = prefix.to_string_lossy();
+        match text.strip_suffix('*') {
+            Some(stem) => path.to_string_lossy().starts_with(stem),
+            None => path.starts_with(prefix),
+        }
+    })
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -407,6 +413,15 @@ mod tests {
         assert!(skipped("/home/u/scratch/main.rs"));
         assert!(!skipped("/srv/monorepo2/src/a.ts"));
         assert!(!skipped("/srv/wieland/src/main.rs"));
+        let worktrees = super::parse_skip_list("/srv/app/wt-*\n", None);
+        assert!(super::is_skipped(
+            std::path::Path::new("/srv/app/wt-new/src/a.ts"),
+            &worktrees
+        ));
+        assert!(!super::is_skipped(
+            std::path::Path::new("/srv/app/v2/lib/a.ex"),
+            &worktrees
+        ));
     }
 
     use super::*;
