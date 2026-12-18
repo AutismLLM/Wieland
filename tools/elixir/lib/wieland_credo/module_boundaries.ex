@@ -23,7 +23,10 @@ defmodule Wieland.Credo.ModuleBoundaries do
       `isolate` makes every direct child of the listed namespaces a unit
       (`Adapters.LLM.OpenAI`) that may not reference any other unit of the
       same rule. `allow` exempts references in either kind of rule.
-      References are aliases, imports, uses, requires and remote calls.
+      References are aliases, imports, uses, requires and remote calls. Aliases
+      (`alias A.B`, `alias A.B, as: X`, `alias A.{B, C}`, `__MODULE__.Sub`) are
+      resolved, so `alias Kernel.Store, as: S` then `S.Postgres` is checked as
+      `Kernel.Store.Postgres`.
       """,
       params: [
         rules: "List of boundary rules: [from:, forbid:, allow:] or [isolate:, allow:]."
@@ -36,24 +39,28 @@ defmodule Wieland.Credo.ModuleBoundaries do
     ctx = Context.build(source_file, params, __MODULE__)
     rules = Params.get(params, :rules, __MODULE__)
     ast = SourceFile.ast(source_file)
-    visit(ast, nil, rules, ctx).issues
+    visit(ast, %{module: nil, aliases: %{}}, rules, ctx).issues
   end
 
-  defp visit({:defmodule, _, [{:__aliases__, _, parts}, body]}, current, rules, ctx) do
+  defp visit({:defmodule, _, [{:__aliases__, _, parts}, body]}, scope, rules, ctx) do
     case module_name(parts) do
-      nil -> visit(body, current, rules, ctx)
-      name -> visit(body, nest(current, name), rules, ctx)
+      nil ->
+        visit(body, scope, rules, ctx)
+
+      name ->
+        inner = %{scope | module: nest(scope.module, name)}
+        visit(body, %{inner | aliases: collect_aliases(body, inner)}, rules, ctx)
     end
   end
 
-  defp visit({{:., _, [{:__aliases__, _, base}, :{}]}, meta, children}, current, rules, ctx)
+  defp visit({{:., _, [{:__aliases__, _, base}, :{}]}, meta, children}, scope, rules, ctx)
        when is_list(children) do
     Enum.reduce(children, ctx, fn
       {:__aliases__, _, parts}, acc ->
-        case {module_name(base), module_name(parts)} do
+        case {resolve(base, scope), module_name(parts)} do
           {nil, _} -> acc
           {_, nil} -> acc
-          {prefix, rest} -> check(prefix <> "." <> rest, meta, current, rules, acc)
+          {prefix, rest} -> check(prefix <> "." <> rest, meta, scope.module, rules, acc)
         end
 
       _other, acc ->
@@ -61,28 +68,117 @@ defmodule Wieland.Credo.ModuleBoundaries do
     end)
   end
 
-  defp visit({:__aliases__, meta, parts}, current, rules, ctx) do
-    case module_name(parts) do
-      nil -> ctx
-      reference -> check(reference, meta, current, rules, ctx)
+  defp visit({:__aliases__, meta, parts}, scope, rules, ctx) do
+    if bare_alias?(parts, scope) do
+      ctx
+    else
+      case resolve(parts, scope) do
+        nil -> ctx
+        reference -> check(reference, meta, scope.module, rules, ctx)
+      end
     end
   end
 
-  defp visit({left, _meta, right}, current, rules, ctx) do
-    ctx = visit(left, current, rules, ctx)
-    visit(right, current, rules, ctx)
+  defp visit({left, _meta, right}, scope, rules, ctx) do
+    ctx = visit(left, scope, rules, ctx)
+    visit(right, scope, rules, ctx)
   end
 
-  defp visit({left, right}, current, rules, ctx) do
-    ctx = visit(left, current, rules, ctx)
-    visit(right, current, rules, ctx)
+  defp visit({left, right}, scope, rules, ctx) do
+    ctx = visit(left, scope, rules, ctx)
+    visit(right, scope, rules, ctx)
   end
 
-  defp visit(list, current, rules, ctx) when is_list(list) do
-    Enum.reduce(list, ctx, fn item, acc -> visit(item, current, rules, acc) end)
+  defp visit(list, scope, rules, ctx) when is_list(list) do
+    Enum.reduce(list, ctx, fn item, acc -> visit(item, scope, rules, acc) end)
   end
 
-  defp visit(_leaf, _current, _rules, ctx), do: ctx
+  defp visit(_leaf, _scope, _rules, ctx), do: ctx
+
+  defp collect_aliases(body, scope) do
+    {_, aliases} =
+      Macro.prewalk(body, scope.aliases, fn
+        {:defmodule, _, _}, acc ->
+          {nil, acc}
+
+        {:alias, _, [target | opts]} = node, acc ->
+          {node, add_alias(target, List.first(opts, []), %{scope | aliases: acc}, acc)}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    aliases
+  end
+
+  defp add_alias({{:., _, [{:__aliases__, _, base}, :{}]}, _, children}, _opts, scope, acc)
+       when is_list(children) do
+    case resolve(base, scope) do
+      nil ->
+        acc
+
+      prefix ->
+        Enum.reduce(children, acc, fn
+          {:__aliases__, _, parts}, inner ->
+            case module_name(parts) do
+              nil -> inner
+              rest -> Map.put(inner, List.last(parts), prefix <> "." <> rest)
+            end
+
+          _other, inner ->
+            inner
+        end)
+    end
+  end
+
+  defp add_alias({:__aliases__, _, parts}, opts, scope, acc) do
+    case resolve(parts, scope) do
+      nil ->
+        acc
+
+      target ->
+        case alias_as(opts) do
+          nil -> Map.put(acc, List.last(parts), target)
+          short -> Map.put(acc, short, target)
+        end
+    end
+  end
+
+  defp add_alias(_target, _opts, _scope, acc), do: acc
+
+  defp alias_as(opts) when is_list(opts) do
+    case Keyword.get(opts, :as) do
+      {:__aliases__, _, [short]} when is_atom(short) -> short
+      _ -> nil
+    end
+  end
+
+  defp alias_as(_opts), do: nil
+
+  defp bare_alias?([short], scope) when is_atom(short), do: Map.has_key?(scope.aliases, short)
+  defp bare_alias?(_parts, _scope), do: false
+
+  defp resolve([{:__MODULE__, _, _} | rest], %{module: current}) when is_binary(current) do
+    join(current, rest)
+  end
+
+  defp resolve([first | rest] = parts, %{aliases: aliases}) when is_atom(first) do
+    case Map.fetch(aliases, first) do
+      {:ok, target} -> join(target, rest)
+      :error -> module_name(parts)
+    end
+  end
+
+  defp resolve(_parts, _scope), do: nil
+
+  defp join(target, []), do: target
+
+  defp join(target, rest) do
+    case module_name(rest) do
+      nil -> nil
+      name -> target <> "." <> name
+    end
+  end
 
   defp module_name(parts) when is_list(parts) do
     if Enum.all?(parts, &is_atom/1) and parts != [] do
