@@ -1,0 +1,3 @@
+defmodule Kernel.EnvelopeCodec do
+  def fetch(url), do: Req.get(url)
+end

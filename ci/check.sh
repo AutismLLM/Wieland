@@ -236,6 +236,32 @@ if ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "[sec-no-cod
 fi
 echo "ok: cursor adapter on Elixir -> additional_context"
 
+echo "== Elixir module boundaries (Wieland.Credo.ModuleBoundaries) =="
+credo_bin="$HOME/.wieland/tools/elixir/credo"
+bounds="$(cd ci/fixtures/elixir-boundaries && LANG=C.UTF-8 "$credo_bin" --config-file .credo-boundaries.exs --strict --format flycheck 2>&1)" || true
+expected="adapters/lib/llm/openai.ex:5 adapters/lib/llm/openai.ex:6 kernel/lib/agent.ex:3 kernel/lib/agent.ex:6 kernel/lib/envelope.ex:2 kernel/lib/envelope.ex:4 kernel/lib/envelope_codec.ex:2 kernel/lib/runner.ex:2 kernel/lib/unit.ex:2"
+got="$(grep -oE '^[a-z_/]+\.ex:[0-9]+' <<<"$bounds" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+if [ "$got" != "$expected" ]; then
+    echo "FAIL: boundary findings differ"
+    echo "expected: $expected"
+    echo "got:      $got"
+    echo "$bounds"
+    exit 1
+fi
+echo "ok: boundary fixture reports exactly the 9 planted violations"
+b_out="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/elixir-boundaries/kernel/lib/runner.ex" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && b_rc=0 || b_rc=$?
+if [ "$b_rc" -ne 2 ] || ! grep -q "runner.ex:2" <<<"$b_out" || grep -q "envelope.ex" <<<"$b_out"; then
+    echo "FAIL: boundary project check did not block runner.ex on its own finding only (got $b_rc)"
+    echo "$b_out"
+    exit 1
+fi
+echo "ok: hook blocks runner.ex on its own boundary finding only"
+if ! printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/elixir-boundaries/adapters/lib/harness/codex.ex" | WIELAND_RULES="$rules" "$wieland" hook; then
+    echo "FAIL: boundary project check blocked a clean adapter"
+    exit 1
+fi
+echo "ok: hook passes a clean adapter"
+
 echo "== agent adapters (documented payloads per agent) =="
 cursor_out="$(printf '{"tool_name":"Write","tool_input":"{\\"file_path\\":\\"%s\\"}"}' "$fixtures/gate-go-bad/bad.go" | WIELAND_RULES="$rules" "$wieland" hook --agent cursor)"
 if ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "[err-check-every-error]" in d["additional_context"]' "$cursor_out"; then

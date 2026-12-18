@@ -1,16 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use wieland_core::{Project, find_project};
+use wieland_core::find_project;
 
 use crate::gate::Violation;
 
 const OUTPUT_LINES: usize = 20;
 
 pub fn for_paths(paths: &[PathBuf]) -> Result<Vec<Violation>, String> {
-    let mut seen: BTreeSet<(PathBuf, String)> = BTreeSet::new();
-    let mut out = Vec::new();
+    let mut groups: BTreeMap<(PathBuf, String), (String, PathBuf, Vec<String>)> = BTreeMap::new();
     for path in paths {
         let Some(project) = find_project(path)? else {
             continue;
@@ -23,12 +22,17 @@ pub fn for_paths(paths: &[PathBuf]) -> Result<Vec<Violation>, String> {
             if !check.applies_to(&relative) {
                 continue;
             }
-            if !seen.insert((project.root.clone(), check.name.clone())) {
-                continue;
-            }
-            if let Some(violation) = run_check(&project, &check.name, &check.run, path)? {
-                out.push(violation);
-            }
+            groups
+                .entry((project.root.clone(), check.name.clone()))
+                .or_insert_with(|| (check.run.clone(), path.clone(), Vec::new()))
+                .2
+                .push(relative.to_string_lossy().into_owned());
+        }
+    }
+    let mut out = Vec::new();
+    for ((root, name), (run, subject, files)) in groups {
+        if let Some(violation) = run_check(&root, &name, &run, &subject, &files)? {
+            out.push(violation);
         }
     }
     Ok(out)
@@ -40,7 +44,9 @@ pub fn for_project(start: &Path) -> Result<Vec<Violation>, String> {
     };
     let mut out = Vec::new();
     for check in &project.file.checks {
-        if let Some(violation) = run_check(&project, &check.name, &check.run, &project.root)? {
+        if let Some(violation) =
+            run_check(&project.root, &check.name, &check.run, &project.root, &[])?
+        {
             out.push(violation);
         }
     }
@@ -48,15 +54,17 @@ pub fn for_project(start: &Path) -> Result<Vec<Violation>, String> {
 }
 
 fn run_check(
-    project: &Project,
+    root: &Path,
     name: &str,
     run: &str,
     subject: &Path,
+    files: &[String],
 ) -> Result<Option<Violation>, String> {
     let output = Command::new("sh")
         .arg("-c")
         .arg(run)
-        .current_dir(&project.root)
+        .env("WIELAND_FILES", files.join(" "))
+        .current_dir(root)
         .output()
         .map_err(|e| format!("project check `{name}`: {e}"))?;
     if output.status.success() {

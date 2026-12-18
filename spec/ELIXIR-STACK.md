@@ -46,6 +46,12 @@ appeared in a planning draft and does not exist; it was dropped. `Credo.Check.Wa
    block (22 checks), checks owned by a `check` rule print as advice (6), `judge` rules have no detector and live
    in the skill only. Three custom checks are compiled into the same escript:
    `Wieland.Credo.NoUnsafeBinaryToTerm`, `Wieland.Credo.NoCodeEval`, `Wieland.Credo.NoBareSpawn`.
+   A fourth, `Wieland.Credo.ModuleBoundaries`, is project configuration rather than a corpus rule:
+   `from`/`forbid`/`allow` rules on module prefixes (`Kernel.Runner` = the module and its
+   submodules, `Kernel.Envelope*` = any name starting with the text) and `isolate` rules that keep
+   sibling units (`Adapters.LLM.OpenAI` vs `Adapters.LLM.Anthropic`) apart. A project
+   enables it with `.credo-boundaries.exs` + a `wieland.yaml` check
+   (`templates/elixir-boundaries/`), which runs on the touched files via `$WIELAND_FILES`.
 
 ## 4. Decisions
 

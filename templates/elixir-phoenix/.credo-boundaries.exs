@@ -1,23 +1,17 @@
+# Core modules (lib/my_app/) may not depend on Phoenix or the web layer. Rename MyApp/MyAppWeb.
+# Rule syntax: see templates/elixir-boundaries/.credo-boundaries.exs.
 %{
   configs: [
     %{
       name: "default",
-      files: %{
-        included: ["lib/my_app/"],
-        excluded: []
-      },
+      files: %{included: ["lib/"], excluded: [~r"/_build/", ~r"/deps/"]},
       strict: true,
       checks: %{
         enabled: [
-          {Credo.Check.Warning.ForbiddenModule,
+          {Wieland.Credo.ModuleBoundaries,
            [
-             modules: [
-               {Phoenix.Controller, "Core modules must not depend on Phoenix. Put web code in MyAppWeb."},
-               {Phoenix.LiveView, "Core modules must not depend on Phoenix. Put web code in MyAppWeb."},
-               {Phoenix.Component, "Core modules must not depend on Phoenix. Put web code in MyAppWeb."},
-               {MyAppWeb, "Core modules must not call into MyAppWeb. Dependencies point from web to core."},
-               {MyAppWeb.Endpoint, "Core modules must not call into MyAppWeb. Dependencies point from web to core."},
-               {MyAppWeb.Router, "Core modules must not call into MyAppWeb. Dependencies point from web to core."}
+             rules: [
+               [from: ["MyApp"], forbid: ["Phoenix", "MyAppWeb"]]
              ]
            ]}
         ]

@@ -34,7 +34,10 @@ checks:
 ```
 
 The hook runs every check whose `extensions` and `paths` match the edited file (relative to the
-directory holding `wieland.yaml`), once per edit, with `sh -c` in that directory. A non-zero exit
+directory holding `wieland.yaml`), once per edit, with `sh -c` in that directory. `WIELAND_FILES`
+holds the edited (or staged) files that matched, relative to that directory and separated by
+spaces; it is empty under `gate --all`, so `run: tool $WIELAND_FILES` checks the touched files on
+edit and commit and the whole project in a full run. A non-zero exit
 blocks the edit as `[project:<name>]` with the last 20 lines of output. `gate --all` runs every
 check of the project; `gate --staged` runs the ones matching staged files.
 

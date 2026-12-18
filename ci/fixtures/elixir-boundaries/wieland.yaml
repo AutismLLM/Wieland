@@ -1,0 +1,4 @@
+checks:
+  - name: boundaries
+    run: ~/.wieland/tools/elixir/credo $WIELAND_FILES --config-file .credo-boundaries.exs --strict --format flycheck
+    extensions: [.ex, .exs]

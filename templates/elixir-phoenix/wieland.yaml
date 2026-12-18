@@ -9,8 +9,9 @@
 # is printed. A stock `mix phx.new` app reports Config.CSP (High) until the browser pipeline sets a
 # Content-Security-Policy header.
 #
-# boundaries: forbids core modules (lib/my_app/) from referencing Phoenix or MyAppWeb.
-# Rename my_app, MyApp and MyAppWeb in .credo-boundaries.exs to match the project. The pinned
+# boundaries: forbids core modules (MyApp.*) from referencing Phoenix.* or MyAppWeb.*
+# (Wieland.Credo.ModuleBoundaries, prefix match). Rename MyApp and MyAppWeb in
+# .credo-boundaries.exs to match the project. The pinned
 # Credo escript lives in ~/.wieland/tools/elixir (installed by ci/install.sh); the project needs no
 # Credo dependency.
 checks:
@@ -19,6 +20,6 @@ checks:
     extensions: [.ex, .exs, .heex]
     paths: [lib/, config/]
   - name: boundaries
-    run: ~/.wieland/tools/elixir/credo --config-file .credo-boundaries.exs --strict
+    run: ~/.wieland/tools/elixir/credo $WIELAND_FILES --config-file .credo-boundaries.exs --strict --format flycheck
     extensions: [.ex]
-    paths: [lib/my_app/]
+    paths: [lib/]

@@ -1,0 +1,7 @@
+# Copy this file and .credo-boundaries.exs next to mix.exs.
+# On every edit and commit Wieland runs the check on the touched files ($WIELAND_FILES);
+# `wieland gate --all` runs it on the whole project ($WIELAND_FILES empty).
+checks:
+  - name: boundaries
+    run: ~/.wieland/tools/elixir/credo $WIELAND_FILES --config-file .credo-boundaries.exs --strict --format flycheck
+    extensions: [.ex, .exs]
