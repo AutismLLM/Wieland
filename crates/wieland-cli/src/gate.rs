@@ -5,6 +5,7 @@ use std::process::{Command, ExitCode};
 use wieland_core::{Corpus, DenyLint, Language, deny_set};
 
 use crate::gate_typescript;
+use crate::hook::manifest_for;
 
 pub enum Scope {
     All,
@@ -26,27 +27,26 @@ pub struct Report {
     pub blocking: Vec<Violation>,
     pub advice: Vec<Violation>,
     pub checked: usize,
-    pub language: Option<Language>,
+    pub languages: Vec<Language>,
 }
 
-pub fn project_language(start: &Path) -> Option<(Language, PathBuf)> {
-    let mut dir = Some(start);
-    while let Some(current) = dir {
-        if current.join("Cargo.toml").is_file() {
-            return Some((Language::Rust, current.to_path_buf()));
-        }
-        if current.join("tsconfig.json").is_file() {
-            return Some((Language::Typescript, current.to_path_buf()));
-        }
-        if current.join("go.mod").is_file() {
-            return Some((Language::Go, current.to_path_buf()));
-        }
-        if current.join("mix.exs").is_file() {
-            return Some((Language::Elixir, current.to_path_buf()));
-        }
-        dir = current.parent();
+impl Report {
+    fn merge(&mut self, other: Report) {
+        self.blocking.extend(other.blocking);
+        self.advice.extend(other.advice);
+        self.checked += other.checked;
+        self.languages.extend(other.languages);
     }
-    None
+}
+
+pub fn project_languages(start: &Path) -> Option<(Vec<Language>, PathBuf)> {
+    start.ancestors().find_map(|dir| {
+        let found: Vec<Language> = Language::ALL
+            .into_iter()
+            .filter(|language| dir.join(manifest_for(*language)).is_file())
+            .collect();
+        (!found.is_empty()).then(|| (found, dir.to_path_buf()))
+    })
 }
 
 pub fn run(rules_dir: &str, args: &[String]) -> ExitCode {
@@ -85,7 +85,11 @@ pub fn run(rules_dir: &str, args: &[String]) -> ExitCode {
         Ok(cwd) => cwd,
         Err(err) => return infra_failure(&format!("current directory: {err}"), fail_open),
     };
-    match check_project(rules_dir, &cwd, &scope) {
+    let checked = match &scope {
+        Scope::Files(files) => check_named_files(rules_dir, &cwd, files),
+        _ => check_directory(rules_dir, &cwd),
+    };
+    match checked {
         Ok(mut report) => {
             match crate::project_checks::for_project(&cwd) {
                 Ok(found) => report.blocking.extend(found),
@@ -162,46 +166,86 @@ fn run_git_scope(rules_dir: &str, scope: &Scope, fail_open: bool) -> ExitCode {
         Ok(found) => found,
         Err(err) => return infra_failure(&err, fail_open),
     };
-    match crate::hook::check_sources(rules_dir, &sources) {
-        Ok((mut blocking, advice)) => {
-            blocking.extend(project_blocks);
-            if !advice.is_empty() {
-                eprint!("{}", format_advice(&advice));
-            }
-            if blocking.is_empty() {
-                println!("gate: clean ({} file(s) checked)", sources.len());
-                ExitCode::SUCCESS
-            } else {
-                eprint!("{}", format_violations(&blocking));
-                ExitCode::FAILURE
-            }
-        }
-        Err(err) => infra_failure(&err, fail_open),
+    let mut outcome = crate::hook::check_sources(rules_dir, &sources);
+    outcome.blocking.extend(project_blocks);
+    for file in &outcome.unchecked {
+        eprintln!("gate: not checked: {file}");
     }
+    if !outcome.advice.is_empty() {
+        eprint!("{}", format_advice(&outcome.advice));
+    }
+    if !outcome.blocking.is_empty() {
+        eprint!("{}", format_violations(&outcome.blocking));
+        for failure in &outcome.failures {
+            eprintln!("gate: {failure}");
+        }
+        return ExitCode::FAILURE;
+    }
+    if !outcome.failures.is_empty() {
+        return infra_failure(&outcome.failures.join("; "), fail_open);
+    }
+    println!(
+        "gate: clean ({} file(s) checked)",
+        sources.len() - outcome.unchecked.len()
+    );
+    ExitCode::SUCCESS
 }
 
-pub fn check_project(rules_dir: &str, start: &Path, scope: &Scope) -> Result<Report, String> {
-    let Some((language, root)) = project_language(start) else {
+fn check_directory(rules_dir: &str, start: &Path) -> Result<Report, String> {
+    let Some((languages, root)) = project_languages(start) else {
         return Err(format!(
-            "no Cargo.toml, tsconfig.json or go.mod at or above {}",
+            "no Cargo.toml, tsconfig.json, go.mod or mix.exs at or above {}",
             start.display()
         ));
     };
+    let mut report = Report::default();
+    for language in languages {
+        report.merge(check_project(rules_dir, language, &root, &Scope::All)?);
+    }
+    Ok(report)
+}
+
+fn check_named_files(rules_dir: &str, cwd: &Path, files: &[String]) -> Result<Report, String> {
+    let sources: Vec<(PathBuf, Language)> = files
+        .iter()
+        .filter_map(|f| Some((cwd.join(f), crate::hook::language_of(f)?)))
+        .collect();
+    let (groups, unchecked) = crate::hook::by_project(&sources);
+    if let Some(first) = unchecked.first() {
+        return Err(first.clone());
+    }
+    let mut report = Report::default();
+    for (root, language, files) in groups {
+        report.merge(check_project(
+            rules_dir,
+            language,
+            &root,
+            &Scope::Files(files),
+        )?);
+    }
+    Ok(report)
+}
+
+pub fn check_project(
+    rules_dir: &str,
+    language: Language,
+    root: &Path,
+    scope: &Scope,
+) -> Result<Report, String> {
     let mut report = match language {
         Language::Rust => {
-            let (blocking, checked) = check(rules_dir, &root, scope)?;
+            let (blocking, checked) = check(rules_dir, root, scope)?;
             Report {
                 blocking,
-                advice: Vec::new(),
                 checked,
-                language: None,
+                ..Report::default()
             }
         }
-        Language::Typescript => gate_typescript::check(Path::new(rules_dir), &root, scope)?,
-        Language::Go => crate::gate_go::check(Path::new(rules_dir), &root, scope)?,
-        Language::Elixir => crate::gate_elixir::check(Path::new(rules_dir), &root, scope)?,
+        Language::Typescript => gate_typescript::check(Path::new(rules_dir), root, scope)?,
+        Language::Go => crate::gate_go::check(Path::new(rules_dir), root, scope)?,
+        Language::Elixir => crate::gate_elixir::check(Path::new(rules_dir), root, scope)?,
     };
-    report.language = Some(language);
+    report.languages = vec![language];
     Ok(report)
 }
 
@@ -210,16 +254,19 @@ pub fn print_report(report: &Report) -> ExitCode {
         eprint!("{}", format_advice(&report.advice));
     }
     if report.blocking.is_empty() {
-        match report.language {
-            Some(Language::Rust) | None => {
+        match report.languages.as_slice() {
+            [] | [Language::Rust] => {
                 println!("gate: clean ({} deny-set lint(s) checked)", report.checked)
             }
-            Some(language) => println!(
-                "gate: clean ({} {} detector(s) checked, {} advice)",
-                report.checked,
-                language.name(),
-                report.advice.len()
-            ),
+            languages => {
+                let names: Vec<&str> = languages.iter().map(|l| l.name()).collect();
+                println!(
+                    "gate: clean ({} {} detector(s) checked, {} advice)",
+                    report.checked,
+                    names.join(" + "),
+                    report.advice.len()
+                )
+            }
         }
         ExitCode::SUCCESS
     } else {

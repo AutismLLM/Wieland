@@ -70,6 +70,11 @@ Measured 2026-12-18: one edit to an 88 KB file in a ~1M-line Effect-TS monorepo 
 
 - Only findings in the edited file block. Project-level findings (a missing required compiler
   option) come back as advice and block in `wieland gate --all`, `pre-commit` and CI.
+- The language of the file decides which manifest counts. A folder may hold several (`go.mod` beside
+  `tsconfig.json`); each file is checked by its own language's tools, in every scope, and `gate --all` checks all of
+  them.
+- A file nobody checks is named on stderr as `not checked: …`: no manifest above it, or a tool that did not run. One
+  language's broken tool does not hide the findings of the others.
 - Infrastructure failures never block an edit: no corpus, missing pinned tools, a tool that did not
   start. The hook warns on stderr and exits 0.
 - Nothing is written into the project. Compiled configs go to the system temp directory.

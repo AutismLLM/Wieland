@@ -404,6 +404,56 @@ if ! printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/el
 fi
 echo "ok: hook passes a clean adapter"
 
+echo "== several manifests in one folder (every language is still checked) =="
+two="$root/$seed/two-manifests"
+rm -rf "$two"
+cp -r ci/fixtures/two-manifests "$two"
+declare -A two_rules=([src/lib.rs]=anti-unwrap-abuse [web/show.ts]=type-no-explicit-any [cmd/drop.go]=err-check-every-error [lib/two_manifests.ex]=sec-no-unsafe-to-atom)
+two_jobs=()
+for file in "${!two_rules[@]}"; do
+    (
+        out="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$two/$file" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && rc=0 || rc=$?
+        if [ "$rc" -ne 2 ] || ! grep -q "$file:[0-9]*: \[${two_rules[$file]}\]" <<<"$out"; then
+            echo "FAIL: hook missed $file beside other manifests (exit $rc)"
+            echo "$out"
+            exit 1
+        fi
+    ) &
+    two_jobs+=($!)
+done
+for job in "${two_jobs[@]}"; do wait "$job" || exit 1; done
+echo "ok: hook blocks all four languages"
+git -C "$two" init -q
+git -C "$two" add -A
+for mode in "--staged" "--file ${!two_rules[*]}" "--all"; do
+    # shellcheck disable=SC2086
+    two_out="$(cd "$two" && WIELAND_RULES="$rules" "$wieland" gate $mode 2>&1)" && two_rc=0 || two_rc=$?
+    for file in "${!two_rules[@]}"; do
+        if [ "$two_rc" -ne 1 ] || ! grep -q "$file:[0-9]*: \[${two_rules[$file]}\]" <<<"$two_out"; then
+            echo "FAIL: gate $mode missed $file beside other manifests (exit $two_rc)"
+            echo "$two_out"
+            exit 1
+        fi
+    done
+    echo "ok: gate ${mode%% *} reports all four languages"
+done
+printf 'package lost\n' >"$two/../lost.ex"
+lost="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$root/$seed/lost.ex" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && lost_rc=0 || lost_rc=$?
+if [ "$lost_rc" -ne 0 ] || ! grep -q "not checked: .*lost.ex: no mix.exs above it" <<<"$lost"; then
+    echo "FAIL: a file without a manifest was skipped in silence (exit $lost_rc)"
+    echo "$lost"
+    exit 1
+fi
+rm "$root/$seed/lost.ex"
+echo "ok: a file that no project covers is named on stderr"
+sed -i 's/go 1.26/go nonsense/' "$two/go.mod"
+if broken="$(cd "$two" && WIELAND_RULES="$rules" "$wieland" gate --staged --fail-open 2>&1)" || ! grep -q "\[anti-unwrap-abuse\]" <<<"$broken" || ! grep -q "gate: go in " <<<"$broken"; then
+    echo "FAIL: one language's broken tool hid the findings of the others"
+    echo "$broken"
+    exit 1
+fi
+echo "ok: when one language cannot be checked, the others still block"
+
 echo "== agent adapters (documented payloads per agent) =="
 cursor_out="$(printf '{"tool_name":"Write","tool_input":"{\\"file_path\\":\\"%s\\"}"}' "$fixtures/gate-go-bad/bad.go" | WIELAND_RULES="$rules" "$wieland" hook --agent cursor)"
 if ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "[err-check-every-error]" in d["additional_context"]' "$cursor_out"; then

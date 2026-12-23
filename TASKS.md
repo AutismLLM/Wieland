@@ -256,3 +256,10 @@ Plan: `spec/PIXI-MODULE.md`.
 
 - [x] **`templates/go-simulation/`.** Project checks for a `sim/` folder that has to give the same result on every run (import allow-list, map order, goroutines, `select`, package variables, floating point), server timeouts (gosec G112, G114) and written advice for streams. No change to the Go pack or to the target project's `go.mod`.
       *Done when:* through the hook every planted mistake is reported, a repeatable package, a package outside `sim/` and the rule file pass in silence, and a broken rule file is noticed; all in `ci/check.sh`. — verified 2026-12-23. golangci-lint answers from its cache when only the ruleguard file changed, so the check uses a cache folder named after the content of its rules.
+
+---
+
+## Fix — several manifests in one folder
+
+- [x] **The language found for a file is handed on.** `check_sources` found the root by the file's language, then `check_project` guessed the language again from the folder and took the first manifest, so a `.go` file beside a `tsconfig.json` passed unchecked in the hook. `--staged`, `--file` and `--all` had the same fault.
+      *Done when:* in a folder with four manifests the hook, `--staged`, `--file` and `--all` report a planted mistake in each language, and a file no detector ran for is named on stderr. — verified 2026-12-23: `ci/fixtures/two-manifests` in `ci/check.sh`; the version before the fix fails that test.

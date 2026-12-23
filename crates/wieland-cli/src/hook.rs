@@ -106,16 +106,12 @@ fn gate_and_respond(args: &[String]) -> Option<ExitCode> {
         return None;
     };
     crate::tools::limit_to_edit_budget();
-    match check_sources(&rules_dir.to_string_lossy(), &sources) {
-        Ok((mut blocking, advice)) => {
-            blocking.extend(project_blocks);
-            respond(agent, &blocking, &advice)
-        }
-        Err(err) => {
-            eprintln!("wieland hook: {err}; skipping");
-            respond(agent, &project_blocks, &[])
-        }
+    let mut outcome = check_sources(&rules_dir.to_string_lossy(), &sources);
+    for problem in outcome.unchecked.iter().chain(&outcome.failures) {
+        eprintln!("wieland hook: not checked: {problem}");
     }
+    outcome.blocking.extend(project_blocks);
+    respond(agent, &outcome.blocking, &outcome.advice)
 }
 
 pub fn skip_list() -> Vec<PathBuf> {
@@ -168,41 +164,67 @@ fn absolute(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_path_buf())
 }
 
-pub fn check_sources(
-    rules_dir: &str,
-    sources: &[(PathBuf, Language)],
-) -> Result<(Vec<gate::Violation>, Vec<gate::Violation>), String> {
-    let mut groups: Vec<(PathBuf, Vec<String>)> = Vec::new();
+#[derive(Default)]
+pub struct Outcome {
+    pub blocking: Vec<gate::Violation>,
+    pub advice: Vec<gate::Violation>,
+    pub unchecked: Vec<String>,
+    pub failures: Vec<String>,
+}
+
+pub type ProjectFiles = (PathBuf, Language, Vec<String>);
+
+pub fn by_project(sources: &[(PathBuf, Language)]) -> (Vec<ProjectFiles>, Vec<String>) {
+    let mut groups: Vec<ProjectFiles> = Vec::new();
+    let mut unchecked = Vec::new();
     for (file, language) in sources {
+        let text = file.to_string_lossy().into_owned();
         let Some(root) = enclosing_root(file, *language) else {
+            unchecked.push(format!("{text}: no {} above it", manifest_for(*language)));
             continue;
         };
-        let text = file.to_string_lossy().into_owned();
-        match groups.iter_mut().find(|(r, _)| *r == root) {
-            Some((_, files)) => files.push(text),
-            None => groups.push((root, vec![text])),
+        match groups
+            .iter_mut()
+            .find(|(r, l, _)| *r == root && l == language)
+        {
+            Some((_, _, files)) => files.push(text),
+            None => groups.push((root, *language, vec![text])),
         }
     }
-    let mut blocking = Vec::new();
-    let mut advice = Vec::new();
-    for (root, files) in groups {
-        let report = gate::check_project(rules_dir, &root, &Scope::Files(files.clone()))?;
-        for violation in report.blocking {
-            let mut violation = violation;
+    (groups, unchecked)
+}
+
+pub fn check_sources(rules_dir: &str, sources: &[(PathBuf, Language)]) -> Outcome {
+    let (groups, unchecked) = by_project(sources);
+    let mut outcome = Outcome {
+        unchecked,
+        ..Outcome::default()
+    };
+    for (root, language, files) in groups {
+        let scope = Scope::Files(files.clone());
+        let report = match gate::check_project(rules_dir, language, &root, &scope) {
+            Ok(report) => report,
+            Err(err) => {
+                outcome
+                    .failures
+                    .push(format!("{} in {}: {err}", language.name(), root.display()));
+                continue;
+            }
+        };
+        for mut violation in report.blocking {
             violation.file = display_path(&root, &violation.file);
             if files.iter().any(|f| gate::path_matches(f, &violation.file)) {
-                blocking.push(violation);
+                outcome.blocking.push(violation);
             } else {
-                advice.push(violation);
+                outcome.advice.push(violation);
             }
         }
-        for violation in report.advice {
-            let mut violation = violation;
+        for mut violation in report.advice {
             violation.file = display_path(&root, &violation.file);
-            advice.push(violation);
+            outcome.advice.push(violation);
         }
     }
-    Ok((blocking, advice))
+    outcome
 }
 
 fn display_path(root: &Path, file: &str) -> String {
@@ -395,6 +417,35 @@ pub fn installed_rules_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn files_are_grouped_by_their_own_language() {
+        let dir =
+            std::env::temp_dir().join(format!("wieland-two-manifests-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        for manifest in ["Cargo.toml", "tsconfig.json", "go.mod"] {
+            std::fs::write(dir.join(manifest), "").expect("manifest");
+        }
+        let sources: Vec<_> = ["a.go", "b.ts", "c.rs", "d.go", "e.ex"]
+            .iter()
+            .map(|name| {
+                let language = super::language_of(name).expect("known language");
+                (dir.join(name), language)
+            })
+            .collect();
+        let (groups, unchecked) = super::by_project(&sources);
+        let found: Vec<_> = groups
+            .iter()
+            .map(|(root, language, files)| (root == &dir, language.name(), files.len()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(true, "go", 2), (true, "typescript", 1), (true, "rust", 1)]
+        );
+        assert_eq!(unchecked.len(), 1);
+        assert!(unchecked[0].ends_with("e.ex: no mix.exs above it"));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
     #[test]
     fn skip_list_matches_whole_path_components() {
         let skip = super::parse_skip_list(
