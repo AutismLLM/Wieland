@@ -4,7 +4,8 @@ use std::process::{Command, ExitCode};
 use std::collections::BTreeSet;
 
 use wieland_core::{
-    Detector, Language, credo_checks, golangci_linters, load_pack, oxlint_rules, tsconfig_flags,
+    Detector, Language, Module, Pack, credo_checks, golangci_linters, load_pack, oxlint_rules,
+    tsconfig_flags,
 };
 
 use crate::tools;
@@ -31,6 +32,26 @@ pub fn run(rules_root: &str) -> ExitCode {
         }
         Ok(None) => {}
         Err(err) => failures.push(err.to_string()),
+    }
+    for module in Module::ALL {
+        match load_pack(root, module) {
+            Ok(Some(corpus)) => {
+                let rules = oxlint_rules(&corpus);
+                match check_typescript(&rules, &[]) {
+                    Ok(()) => {
+                        checked += rules.len();
+                        println!(
+                            "check-detectors: {} ok ({} oxlint rule(s))",
+                            Pack::from(module).name(),
+                            rules.len()
+                        );
+                    }
+                    Err(err) => failures.push(format!("{}: {err}", Pack::from(module).name())),
+                }
+            }
+            Ok(None) => {}
+            Err(err) => failures.push(err.to_string()),
+        }
     }
     match load_pack(root, Language::Go) {
         Ok(Some(corpus)) => {
@@ -82,10 +103,7 @@ fn check_typescript(rules: &[Detector], flags: &[Detector]) -> Result<(), String
     let dir = tools::scratch_dir("detectors-ts")?;
     tools::write(&dir.join("empty.ts"), "export {};\n")?;
     tools::write(&dir.join("tsconfig.json"), &probe_tsconfig(flags))?;
-    tools::write(
-        &dir.join("oxlintrc.json"),
-        &wieland_core::compile_oxlintrc(rules),
-    )?;
+    tools::oxlint_config(&dir, rules)?;
 
     let output = Command::new(&tsc)
         .args(["-p", "tsconfig.json", "--noEmit"])

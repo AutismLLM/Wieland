@@ -107,6 +107,87 @@ impl Language {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Module {
+    Pixi,
+}
+
+impl Module {
+    pub const ALL: [Module; 1] = [Module::Pixi];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Module::Pixi => "pixi",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Module> {
+        Module::ALL.into_iter().find(|m| m.name() == name)
+    }
+
+    pub fn language(self) -> Language {
+        match self {
+            Module::Pixi => Language::Typescript,
+        }
+    }
+
+    pub fn packages(self) -> &'static [(&'static str, u64)] {
+        match self {
+            Module::Pixi => &[("pixi.js", 8), ("@pixi/3d", 0), ("@pixi/sound", 6)],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pack {
+    pub language: Language,
+    pub module: Option<Module>,
+}
+
+impl Pack {
+    pub fn all() -> Vec<Pack> {
+        Language::ALL
+            .into_iter()
+            .map(Pack::from)
+            .chain(Module::ALL.into_iter().map(Pack::from))
+            .collect()
+    }
+
+    pub fn dir(self) -> Option<PathBuf> {
+        let language = self.language.pack_dir().map(PathBuf::from);
+        match self.module {
+            Some(module) => Some(language.unwrap_or_default().join(module.name())),
+            None => language,
+        }
+    }
+
+    pub fn name(self) -> String {
+        match self.module {
+            Some(module) => format!("{}/{}", self.language.name(), module.name()),
+            None => self.language.name().to_string(),
+        }
+    }
+}
+
+impl From<Language> for Pack {
+    fn from(language: Language) -> Self {
+        Pack {
+            language,
+            module: None,
+        }
+    }
+}
+
+impl From<Module> for Pack {
+    fn from(module: Module) -> Self {
+        Pack {
+            language: module.language(),
+            module: Some(module),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Detect {
@@ -182,6 +263,7 @@ pub struct Rule {
     pub tags: Vec<String>,
     pub applies_to: Vec<String>,
     pub language: Language,
+    pub module: Option<Module>,
     pub ts_version: Option<String>,
     pub go_version: Option<String>,
     pub elixir_version: Option<String>,

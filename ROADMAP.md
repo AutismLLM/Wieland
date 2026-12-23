@@ -123,6 +123,13 @@ Fourth language on the same engine. Rules in `rules/elixir/`, taxonomy `categori
 
 ---
 
+## ☑ M12 — PixiJS module
+First library module inside a language pack: PixiJS 8, PixiJS 3D and PixiJS Sound. Rules in `rules/typescript/pixi/`, plan in `spec/PIXI-MODULE.md`. Detectors are a small plugin for the pinned oxlint, embedded in the binary. Active only when the nearest `package.json` lists the library.
+
+**Exit:** a bad PixiJS edit is blocked by `wieland hook` with a rule id and a fix line; a good one, a project without PixiJS and a PixiJS 7 project hear nothing; the Rust, TypeScript, Go and Elixir artifacts are unchanged.
+
+---
+
 ## Speculative (not scheduled — note, don't build)
 - More languages (Python, …) reusing the same engine with language-specific detectors.
 - Rule authoring UI / web rulebook render.

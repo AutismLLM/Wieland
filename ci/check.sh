@@ -20,6 +20,9 @@ cargo run --quiet -p wieland-cli -- validate rules
 echo "== wieland validate rules/typescript =="
 cargo run --quiet -p wieland-cli -- validate rules/typescript
 
+echo "== wieland validate rules/typescript/pixi =="
+cargo run --quiet -p wieland-cli -- validate rules/typescript/pixi
+
 echo "== wieland validate rules/go =="
 cargo run --quiet -p wieland-cli -- validate rules/go
 
@@ -42,7 +45,10 @@ sed -i 's|golangci: \[nilnil\]|golangci: [nilnill]|' "$seed/linter/go/err-no-nil
 mkdir -p "$seed/credo/elixir"
 cp rules/elixir/*.md "$seed/credo/elixir/"
 sed -i 's|Credo.Check.Warning.UnsafeToAtom|Credo.Check.Warning.UnsafeToAtomm|' "$seed/credo/elixir/sec-no-unsafe-to-atom.md"
-for case in rule option linter credo; do
+mkdir -p "$seed/module/typescript/pixi"
+cp rules/typescript/pixi/*.md "$seed/module/typescript/pixi/"
+sed -i 's|wieland-pixi/init-options|wieland-pixi/init-optionss|' "$seed/module/typescript/pixi/pixi-init-options.md"
+for case in rule option linter credo module; do
     if cargo run --quiet -p wieland-cli -- check-detectors "$seed/$case" >/dev/null 2>&1; then
         echo "FAIL: check-detectors accepted a seeded fake $case"
         exit 1
@@ -52,6 +58,13 @@ done
 
 echo "== check-examples --pack typescript (every TypeScript Do block type-checks) =="
 cargo run --quiet -p wieland-cli -- check-examples --pack typescript
+
+echo "== check-examples --pack pixi (Do blocks type-check against the pinned packages, detectors agree with the examples) =="
+if ! cmp -s tools/pixi/package-lock.json tools/pixi/node_modules/.wieland-lock; then
+    (cd tools/pixi && npm ci --include=dev --no-audit --no-fund --loglevel=error)
+    cp tools/pixi/package-lock.json tools/pixi/node_modules/.wieland-lock
+fi
+cargo run --quiet -p wieland-cli -- check-examples --pack pixi
 
 echo "== check-examples --pack go (every Go Do block passes go vet) =="
 cargo run --quiet -p wieland-cli -- check-examples --pack go
@@ -163,6 +176,88 @@ if ! printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/ga
 fi
 echo "ok: hook passes gate-ts-good/src/good.ts"
 
+echo "== PixiJS module: gate and hook integration =="
+pixi_bad="$(cd ci/fixtures/gate-pixi-bad && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)" && pixi_bad_ok=0 || pixi_bad_ok=1
+if [ "$pixi_bad_ok" -ne 1 ]; then
+    echo "FAIL: gate passed on gate-pixi-bad"
+    echo "$pixi_bad"
+    exit 1
+fi
+for rule in rules/typescript/pixi/*.md; do
+    rid="$(basename "$rule" .md)"
+    if grep -q '^enforceability: gate' "$rule"; then
+        expected="src/scene.ts:[0-9]*: \[$rid\]"
+    elif grep -q '^enforceability: check' "$rule"; then
+        expected="src/scene.ts:[0-9]*: advice \[$rid\]"
+    else
+        continue
+    fi
+    if ! grep -q "$expected" <<<"$pixi_bad"; then
+        echo "FAIL: expected '$expected' in gate output for gate-pixi-bad"
+        echo "$pixi_bad"
+        exit 1
+    fi
+done
+if grep '^[^ ].*: \[' <<<"$pixi_bad" | grep -qv '\[pixi-'; then
+    echo "FAIL: gate-pixi-bad is blocked by something other than the module"
+    echo "$pixi_bad"
+    exit 1
+fi
+for expected in "src/menu.ts:8: \\[pixi-listener-needs-event-mode\\]" "src/menu.ts:21: \\[pixi-shape-then-style\\]"; do
+    if ! grep -q "$expected" <<<"$pixi_bad"; then
+        echo "FAIL: expected '$expected' in gate output for gate-pixi-bad"
+        echo "$pixi_bad"
+        exit 1
+    fi
+done
+if grep -q 'src/menu.ts:6:' <<<"$pixi_bad"; then
+    echo "FAIL: a listener with its own eventMode was reported"
+    exit 1
+fi
+echo "ok: gate-pixi-bad reports every detectable rule of the module, blocking and advice"
+pixi_good="$(cd ci/fixtures/gate-pixi-good && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)" && pixi_good_ok=1 || pixi_good_ok=0
+if [ "$pixi_good_ok" -ne 1 ] || grep -q '\[pixi-' <<<"$pixi_good"; then
+    echo "FAIL: the module reported something in gate-pixi-good"
+    echo "$pixi_good"
+    exit 1
+fi
+echo "ok: gate-pixi-good clean, no advice either (false-alarm cases included)"
+rm -rf "$seed/no-pixi" "$seed/pixi-7"
+cp -r ci/fixtures/gate-pixi-bad "$seed/no-pixi"
+cp -r ci/fixtures/gate-pixi-bad "$seed/pixi-7"
+printf '{ "name": "no-pixi", "private": true }\n' >"$seed/no-pixi/package.json"
+printf '{ "name": "pixi-7", "private": true, "dependencies": { "pixi.js": "^7.4.2" } }\n' >"$seed/pixi-7/package.json"
+for project in no-pixi pixi-7; do
+    if ! quiet="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$root/$seed/$project/src/scene.ts" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" || [ -n "$quiet" ]; then
+        echo "FAIL: the module reached a project that does not use PixiJS 8 ($project)"
+        echo "$quiet"
+        exit 1
+    fi
+done
+echo "ok: a project without PixiJS, or with PixiJS 7, hears nothing"
+pixi_hook="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/gate-pixi-bad/src/scene.ts" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" && pixi_rc=0 || pixi_rc=$?
+if [ "$pixi_rc" -ne 2 ] || ! grep -q "\[pixi-listener-needs-event-mode\]" <<<"$pixi_hook"; then
+    echo "FAIL: hook did not block gate-pixi-bad with exit 2 (got $pixi_rc)"
+    echo "$pixi_hook"
+    exit 1
+fi
+echo "ok: hook blocks gate-pixi-bad/src/scene.ts (exit 2)"
+for file in scene no-false-alarms not-pixi; do
+    if ! quiet="$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$fixtures/gate-pixi-good/src/$file.ts" | WIELAND_RULES="$rules" "$wieland" hook 2>&1)" || [ -n "$quiet" ]; then
+        echo "FAIL: hook reported gate-pixi-good/src/$file.ts"
+        echo "$quiet"
+        exit 1
+    fi
+done
+echo "ok: hook is silent on gate-pixi-good"
+pixi_dist="$(cd ci/fixtures/gate-pixi-bad && OXLINT_TSGOLINT_PATH="$HOME/.wieland/tools/typescript/node_modules/.bin/tsgolint" "$HOME/.wieland/tools/typescript/node_modules/.bin/oxlint" --type-aware -c "$root/dist/typescript/pixi/deny-set/oxlintrc.json" --format json src/scene.ts || true)"
+if ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["number_of_rules"] > 20 and any(x["code"] == "wieland-pixi(init-options)" for x in d["diagnostics"])' "$pixi_dist"; then
+    echo "FAIL: dist/typescript/pixi/deny-set/oxlintrc.json does not work on its own"
+    echo "$pixi_dist"
+    exit 1
+fi
+echo "ok: the compiled config works on its own and includes the TypeScript rules"
+
 echo "== Go gate and hook integration =="
 go_bad="$(cd ci/fixtures/gate-go-bad && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)" && go_bad_ok=0 || go_bad_ok=1
 if [ "$go_bad_ok" -ne 1 ]; then
@@ -195,6 +290,53 @@ if ! printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$fixtures/g
     exit 1
 fi
 echo "ok: hook passes gate-go-good/good.go"
+
+echo "== Go simulation template (templates/go-simulation on ci/fixtures/go-simulation) =="
+sim_project="$root/$seed/go-simulation"
+rm -rf "$sim_project"
+cp -r ci/fixtures/go-simulation "$sim_project"
+cp -r templates/go-simulation/. "$sim_project/"
+sim_hook() {
+    printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$sim_project/$1" | WIELAND_RULES="$rules" "$wieland" hook 2>&1
+}
+sim_out="$(sim_hook sim/rounds/rounds.go)" && sim_rc=0 || sim_rc=$?
+for expected in "'math/rand/v2' is not allowed" "'time' is not allowed" "'example.com/app/api' is not allowed" "19:2: ruleguard: map order" "23:24: ruleguard: map order" "24:2: ruleguard: goroutines" "25:13: use of .float64" "26:2: ruleguard: floating point" "27:2: ruleguard: played is a package variable" "28:2: ruleguard: select"; do
+    if [ "$sim_rc" -ne 2 ] || ! grep -q "$expected" <<<"$sim_out"; then
+        echo "FAIL: the simulation template did not report '$expected' (exit $sim_rc)"
+        echo "$sim_out"
+        exit 1
+    fi
+done
+echo "ok: hook blocks sim/rounds/rounds.go with every planted mistake"
+for file in sim/totals/totals.go api/api.go lint/rules/sim.go; do
+    if ! quiet="$(sim_hook "$file")" || [ -n "$quiet" ]; then
+        echo "FAIL: the simulation template reported $file"
+        echo "$quiet"
+        exit 1
+    fi
+done
+echo "ok: a repeatable simulation, a package outside sim/ and the rule file itself pass in silence"
+web_out="$(sim_hook web/web.go)" && web_rc=0 || web_rc=$?
+if [ "$web_rc" -ne 2 ] || ! grep -q "G112" <<<"$web_out" || ! grep -q "G114" <<<"$web_out"; then
+    echo "FAIL: the template did not report the missing server timeouts (exit $web_rc)"
+    echo "$web_out"
+    exit 1
+fi
+echo "ok: a server without timeouts is blocked"
+rm -r "$sim_project/sim/rounds" "$sim_project/web"
+if ! rules_out="$(cd "$sim_project/lint/rules" && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)"; then
+    echo "FAIL: the gate cannot check the template's own rules module, so a commit with it would go unchecked"
+    echo "$rules_out"
+    exit 1
+fi
+echo "ok: the gate can check the template's rules module"
+echo 'func broken(' >>"$sim_project/lint/rules/sim.go"
+if broken_out="$(sim_hook sim/totals/totals.go)" || ! grep -q "the check could not run" <<<"$broken_out"; then
+    echo "FAIL: a broken rule file went unnoticed"
+    echo "$broken_out"
+    exit 1
+fi
+echo "ok: a broken rule file is reported instead of being answered from the cache"
 
 echo "== Elixir gate and hook integration =="
 ex_bad="$(cd ci/fixtures/gate-elixir-bad && WIELAND_RULES="$rules" "$wieland" gate --all 2>&1)" && ex_bad_ok=0 || ex_bad_ok=1

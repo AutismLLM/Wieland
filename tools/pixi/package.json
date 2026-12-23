@@ -1,0 +1,10 @@
+{
+  "name": "wieland-pixi-types",
+  "private": true,
+  "description": "Exact pins of the packages the PixiJS module is written against. Only ci/check.sh installs them, to type-check the rule examples; ci/install.sh does not.",
+  "devDependencies": {
+    "@pixi/3d": "0.2.1",
+    "@pixi/sound": "6.2.0",
+    "pixi.js": "8.24.0"
+  }
+}

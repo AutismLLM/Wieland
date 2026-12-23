@@ -1,0 +1,11 @@
+# Copy wieland.yaml and lint/ next to go.mod, then put your module path into lint/sim.yml.
+# On every edit and commit Wieland runs the checks that match the touched files; `wieland gate --all` runs both
+# on the whole project.
+checks:
+  - name: sim
+    run: sh lint/check.sh sim
+    extensions: [.go]
+    paths: [sim/]
+  - name: server
+    run: sh lint/check.sh server
+    extensions: [.go]

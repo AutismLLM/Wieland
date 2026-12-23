@@ -41,6 +41,11 @@ edit and commit and the whole project in a full run. A non-zero exit
 blocks the edit as `[project:<name>]` with the last 20 lines of output. `gate --all` runs every
 check of the project; `gate --staged` runs the ones matching staged files.
 
+## Library modules
+
+For TypeScript the gate also reads the nearest `package.json`. When it lists PixiJS 8 or `@pixi/3d`, the rules in
+`rules/typescript/pixi/` join in, on every edit and in every other run. Their findings start with `pixi-`.
+
 ## Per edit vs per commit
 
 The hook judges the edited file and does work proportional to the edit; the whole-program type

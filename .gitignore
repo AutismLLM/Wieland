@@ -4,3 +4,4 @@ ci/fixtures/*/target/
 /dist
 /ci/fixtures/*/_build/
 /tools/elixir/_build/
+/tools/pixi/node_modules/

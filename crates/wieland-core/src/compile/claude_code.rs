@@ -1,8 +1,6 @@
-use super::{
-    Artifact, CompileError, detect_line, in_pack, meta_line, ordered, pack_language, tier0,
-};
+use super::{Artifact, CompileError, detect_line, in_pack, meta_line, ordered, pack_of, tier0};
 use crate::corpus::Corpus;
-use crate::rule::{Language, Rule};
+use crate::rule::{Language, Module, Pack, Rule};
 
 struct SkillText {
     name: &'static str,
@@ -11,8 +9,16 @@ struct SkillText {
     intro: &'static str,
 }
 
-fn skill_text(language: Language) -> SkillText {
-    match language {
+fn skill_text(pack: Pack) -> SkillText {
+    if let Some(Module::Pixi) = pack.module {
+        return SkillText {
+            name: "wieland-pixi",
+            description: "PixiJS 8 and PixiJS 3D coding rules for projects that use pixi.js or @pixi/3d — what the gate blocks and advises, clean-up, frame loop, memory on phones. Load a rule file from rules/ by id for detail.",
+            heading: "# Wieland — PixiJS rules",
+            intro: "Rules for pixi.js 8, @pixi/3d and @pixi/sound, on top of the TypeScript rules.",
+        };
+    }
+    match pack.language {
         Language::Rust => SkillText {
             name: "wieland-rust",
             description: "Rust coding rules — ownership, errors, unsafe, async, API design. Load a rule file from rules/ by id for detail.",
@@ -41,15 +47,15 @@ fn skill_text(language: Language) -> SkillText {
 }
 
 pub fn render(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError> {
-    let language = pack_language(corpus);
+    let pack = pack_of(corpus);
     let mut artifacts = vec![Artifact {
-        rel_path: in_pack(language, "claude-code/SKILL.md"),
+        rel_path: in_pack(pack, "claude-code/SKILL.md"),
         contents: skill_md(corpus, sha),
     }];
 
     for rule in ordered(corpus) {
         artifacts.push(Artifact {
-            rel_path: in_pack(language, &format!("claude-code/rules/{}.md", rule.id)),
+            rel_path: in_pack(pack, &format!("claude-code/rules/{}.md", rule.id)),
             contents: rule_file(rule, sha),
         });
     }
@@ -58,7 +64,7 @@ pub fn render(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError>
 }
 
 fn skill_md(corpus: &Corpus, sha: &str) -> String {
-    let text = skill_text(pack_language(corpus));
+    let text = skill_text(pack_of(corpus));
     let mut out = String::new();
     out.push_str("---\n");
     out.push_str(&format!("name: {}\n", text.name));

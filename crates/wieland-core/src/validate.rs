@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use crate::corpus::Corpus;
 use crate::frontmatter::section_headings;
-use crate::rule::{Enforceability, Language, Rule};
+use crate::rule::{Enforceability, Language, Module, Rule};
 use crate::taxonomy;
 
 #[derive(Debug, Clone)]
@@ -123,6 +123,35 @@ pub fn validate_corpus(corpus: &Corpus) -> Vec<Finding> {
         }
         if rule.language != Language::Elixir && rule.elixir_version.is_some() {
             push("only an Elixir rule may carry elixir_version".to_string());
+        }
+
+        match rule.module {
+            Some(module) => {
+                if rule.language != module.language() {
+                    push(format!(
+                        "module `{}` belongs to {}, not {}",
+                        module.name(),
+                        module.language().name(),
+                        rule.language.name()
+                    ));
+                }
+                if rule.category != module.name() {
+                    push(format!(
+                        "a rule of module `{0}` must use category `{0}`",
+                        module.name()
+                    ));
+                }
+            }
+            None => {
+                if rule.language == Language::Typescript
+                    && Module::from_name(&rule.category).is_some()
+                {
+                    push(format!(
+                        "category `{0}` is reserved for `module: {0}`",
+                        rule.category
+                    ));
+                }
+            }
         }
 
         for foreign in rule.detect.foreign_detectors(rule.language) {

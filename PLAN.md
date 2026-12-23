@@ -60,6 +60,8 @@ The expensive mistake is writing emitters and tooling against a schema that hasn
   - E6 every Do example is compile-checked with `elixirc --warnings-as-errors`.
   - A planning draft named `Credo.Check.Warning.UnusedProcessOperation`; it does not exist in Credo 1.7.19 and was dropped. `Credo.Check.Warning.IExPry` exists and joins `Dbg` and `IoInspect`.
 
+- **2026-12-23 — library modules (M12, PixiJS):** optional field `module` (`pixi`); a module sits in `rules/<language>/<module>/` with its own category, skill and compiled config, and the gate loads it by the nearest `package.json`. Decisions P1–P5 in `spec/PIXI-MODULE.md`. A plugin for the pinned oxlint was chosen over a second tool: no new dependency, one run per edit.
+
 ---
 
 ## Spike-20 selection (fill at M1)

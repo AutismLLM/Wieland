@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use wieland_core::{
-    Detector, Language, Level, compile_oxlintrc, load_pack, oxlint_rules, tsconfig_flags,
+    Corpus, Detector, Language, Level, Module, load_pack, oxlint_rules, tsconfig_flags,
 };
 
 use crate::gate::{Report, Scope, Violation, path_matches, scope_files};
@@ -16,11 +16,13 @@ pub fn check(rules_root: &Path, project: &Path, scope: &Scope) -> Result<Report,
     let corpus = load_pack(rules_root, Language::Typescript)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("no TypeScript rules under {}", rules_root.display()))?;
-    let rules = oxlint_rules(&corpus);
+    let modules = module_corpora(rules_root, project)?;
+    let packs: Vec<&Corpus> = std::iter::once(&corpus).chain(&modules).collect();
+    let rules: Vec<Detector> = packs.iter().flat_map(|c| oxlint_rules(c)).collect();
     let flags = tsconfig_flags(&corpus);
-    let titles: HashMap<String, (String, String)> = corpus
-        .rules
+    let titles: HashMap<String, (String, String)> = packs
         .iter()
+        .flat_map(|c| &c.rules)
         .map(|r| {
             (
                 r.id.clone(),
@@ -90,6 +92,50 @@ pub fn check(rules_root: &Path, project: &Path, scope: &Scope) -> Result<Report,
         list.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
     }
     Ok(report)
+}
+
+fn module_corpora(rules_root: &Path, project: &Path) -> Result<Vec<Corpus>, String> {
+    let Some(manifest) = nearest_manifest(project) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for module in Module::ALL {
+        if uses_module(&manifest, module) {
+            out.extend(load_pack(rules_root, module).map_err(|e| e.to_string())?);
+        }
+    }
+    Ok(out)
+}
+
+fn nearest_manifest(project: &Path) -> Option<serde_json::Value> {
+    let path = project
+        .ancestors()
+        .map(|dir| dir.join("package.json"))
+        .find(|p| p.is_file())?;
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+pub fn uses_module(manifest: &serde_json::Value, module: Module) -> bool {
+    ["dependencies", "devDependencies", "peerDependencies"]
+        .iter()
+        .filter_map(|group| manifest.get(group)?.as_object())
+        .any(|group| {
+            module.packages().iter().any(|(name, since)| {
+                group
+                    .get(*name)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|range| major_version(range).is_none_or(|major| major >= *since))
+            })
+        })
+}
+
+fn major_version(range: &str) -> Option<u64> {
+    let digits: String = range
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
 }
 
 fn push(report: &mut Report, level: Level, violation: Violation) {
@@ -223,8 +269,7 @@ fn lint(
         return Ok(Vec::new());
     }
     let dir = tools::scratch_dir("gate-ts")?;
-    let config = dir.join("oxlintrc.json");
-    tools::write(&config, &compile_oxlintrc(rules))?;
+    let config = tools::oxlint_config(&dir, rules)?;
     let mut cmd = tools::oxlint_command()?;
     cmd.arg("--type-aware");
     if type_check {
@@ -234,6 +279,9 @@ fn lint(
         .arg(&config)
         .args(["--format", "json"])
         .current_dir(project);
+    if rules.iter().any(|d| d.module.is_some()) {
+        cmd.args(["--ignore-pattern", "**/node_modules/**"]);
+    }
     match files {
         Some(list) => {
             cmd.args(list);
@@ -296,18 +344,31 @@ fn lint(
         let Some(detector) = by_name.get(name.as_str()) else {
             continue;
         };
+        let detail = diagnostic
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .filter(|_| detector.module.is_some());
         out.push((
             detector.level,
             Violation {
                 file,
                 line,
                 rule_id: detector.rule_id.clone(),
-                title: detector.title.clone(),
+                title: match detail {
+                    Some(message) => {
+                        format!("{} ({})", detector.title, without_lost_link(message))
+                    }
+                    None => detector.title.clone(),
+                },
                 statement: detector.statement.clone(),
             },
         ));
     }
     Ok(out)
+}
+
+fn without_lost_link(message: &str) -> String {
+    message.replace(" Use  instead", "")
 }
 
 pub fn type_check_code(code: &str) -> Option<String> {
@@ -368,6 +429,42 @@ mod tests {
         assert!(is_typescript("a/b.cts"));
         assert!(!is_typescript("a/b.d.ts"));
         assert!(!is_typescript("a/b.js"));
+    }
+
+    #[test]
+    fn a_module_needs_its_library_in_the_manifest() {
+        let uses = |manifest: serde_json::Value| uses_module(&manifest, Module::Pixi);
+        assert!(uses(
+            serde_json::json!({"dependencies": {"pixi.js": "^8.24.0"}})
+        ));
+        assert!(uses(
+            serde_json::json!({"devDependencies": {"pixi.js": "latest"}})
+        ));
+        assert!(uses(
+            serde_json::json!({"dependencies": {"@pixi/3d": "~0.2.1"}})
+        ));
+        assert!(!uses(
+            serde_json::json!({"dependencies": {"pixi.js": "^7.4.2"}})
+        ));
+        assert!(!uses(
+            serde_json::json!({"dependencies": {"@pixi/sound": "5.2.0"}})
+        ));
+        assert!(!uses(
+            serde_json::json!({"dependencies": {"vite": "^8.0.0"}})
+        ));
+        assert!(!uses(serde_json::json!({"name": "pixi.js"})));
+    }
+
+    #[test]
+    fn a_replacement_the_linter_lost_is_not_announced() {
+        assert_eq!(
+            without_lost_link("`beginFill` is deprecated. since 8.0.0 Use  instead"),
+            "`beginFill` is deprecated. since 8.0.0"
+        );
+        assert_eq!(
+            without_lost_link("`a` is deprecated. Use b instead"),
+            "`a` is deprecated. Use b instead"
+        );
     }
 
     #[test]

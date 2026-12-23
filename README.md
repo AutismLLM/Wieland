@@ -66,6 +66,10 @@ covers); the hook runs them on matching edits and a failure blocks as `[project:
 Only findings in the edited file block an edit. Project-level findings (a missing compiler option)
 block `gate --all`, the pre-commit hook and CI.
 
+A module adds rules for one library to a language pack. The first is PixiJS (`pixi.js` 8, `@pixi/3d`,
+`@pixi/sound`): 7 rules block, 7 advise, 7 are text in the skill `wieland-pixi`. It is active only when the
+nearest `package.json` lists the library. Details: [`spec/PIXI-MODULE.md`](spec/PIXI-MODULE.md).
+
 ## Editor and agent hooks
 
 `wieland hook` reads the hook payload on stdin, gates the edited file and answers in the caller's
@@ -83,12 +87,12 @@ format. Templates and payload details are in [`hooks/README.md`](hooks/README.md
 ## Commands
 
 ```
-wieland validate [dir]                     schema-check a pack (rules, rules/typescript, rules/go, rules/elixir)
+wieland validate [dir]                     schema-check a pack (rules, rules/typescript, rules/typescript/pixi, rules/go, rules/elixir)
 wieland compile --all [--check]            build dist/ for every pack; --check fails on drift
 wieland gate [--all|--staged|--changed|--file <paths>]
 wieland hook [--agent claude|codex|cursor|gemini|pi] [--path <file>]
 wieland check-detectors                    every detector in the corpus exists in the pinned tools
-wieland check-examples [--pack rust|typescript|go|elixir]
+wieland check-examples [--pack rust|typescript|pixi|go|elixir]
 wieland install                            copy the corpus to ~/.wieland/rules
 ```
 
@@ -113,13 +117,15 @@ Frontmatter follows `spec/schema/rule.schema.yaml`; the body has `## Rule`, `## 
 ## Layout
 
 ```
-rules/            Rust pack; rules/typescript/, rules/go/ and rules/elixir/
+rules/            Rust pack; rules/typescript/ (with the PixiJS module in pixi/), rules/go/ and rules/elixir/
 spec/             schema, taxonomies, enforcement and hook specs
 crates/           wieland-core (model, validate, compile), wieland-cli, wieland-mcp
 tools/typescript/ exact pins of tsc, oxlint, oxlint-tsgolint
+tools/pixi/       oxlint plugin of the PixiJS module, and the packages its examples are checked against
 tools/elixir/     Mix project that builds the pinned Credo escript with Wieland's custom checks
 skills/           version notes for TypeScript 7, Go 1.26 and Elixir 1.20
-templates/        project templates (elixir-phoenix: Sobelow and boundary checks)
+templates/        project templates (elixir-phoenix: Sobelow and boundary checks; go-simulation: a Go package that must
+                  give the same result on every run, and server timeouts)
 hooks/            hook templates
 ci/               check.sh, check-examples.sh, install.sh, publish-public.sh, fixtures
 ```

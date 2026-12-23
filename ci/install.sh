@@ -93,6 +93,9 @@ install_skill dist/claude-code wieland-rust
 if [ -d dist/typescript/claude-code ]; then
     install_skill dist/typescript/claude-code wieland-typescript
 fi
+if [ -d dist/typescript/pixi/claude-code ]; then
+    install_skill dist/typescript/pixi/claude-code wieland-pixi
+fi
 if [ -d dist/go/claude-code ]; then
     install_skill dist/go/claude-code wieland-go
 fi

@@ -32,3 +32,6 @@ categories:
   - key: design
     prefix: design
     summary: "Shape of code: abstractions that earn their cost, data over flags."
+  - key: pixi
+    prefix: pixi
+    summary: "PixiJS 8 and PixiJS 3D: reserved for the module in rules/typescript/pixi/."

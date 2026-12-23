@@ -502,3 +502,37 @@ fn rust_category_on_elixir_rule_is_a_finding() {
         "unknown category `ownership` (not in taxonomy/categories-elixir.yaml)"
     ));
 }
+
+fn typescript_rule(id: &str, category: &str, module: &str) -> String {
+    VALID
+        .replace("id: own-example", &format!("id: {id}"))
+        .replace(
+            "category: ownership",
+            &format!("category: {category}\nlanguage: typescript\nts_version: \"7.0\"{module}"),
+        )
+}
+
+#[test]
+fn a_module_rule_is_valid_in_its_own_category() {
+    let findings = findings_for(&typescript_rule("pixi-example", "pixi", "\nmodule: pixi"));
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn a_module_rule_may_not_use_a_language_category() {
+    let findings = findings_for(&typescript_rule("type-example", "types", "\nmodule: pixi"));
+    assert!(findings.iter().any(|f| f.contains("must use category")));
+}
+
+#[test]
+fn a_module_category_needs_the_module() {
+    let findings = findings_for(&typescript_rule("pixi-example", "pixi", ""));
+    assert!(findings.iter().any(|f| f.contains("reserved for")));
+}
+
+#[test]
+fn a_module_rule_must_be_in_the_modules_language() {
+    let findings =
+        findings_for(&VALID.replace("category: ownership", "category: ownership\nmodule: pixi"));
+    assert!(findings.iter().any(|f| f.contains("belongs to typescript")));
+}

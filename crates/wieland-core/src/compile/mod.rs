@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::corpus::Corpus;
-use crate::rule::{Language, Rule};
+use crate::rule::{Language, Module, Pack, Rule};
 
 mod bundle;
 mod claude_code;
@@ -11,8 +11,8 @@ mod deny_set;
 mod packs;
 
 pub use deny_set::{
-    DenyLint, Detector, Level, credo_checks, credo_exs, deny_set, golangci_linters, golangci_yml,
-    oxlint_rules, oxlintrc_json, tsconfig_flags,
+    DenyLint, Detector, Level, PIXI_PLUGIN, PIXI_PLUGIN_FILE, credo_checks, credo_exs, deny_set,
+    golangci_linters, golangci_yml, needs_pixi_plugin, oxlint_rules, oxlintrc_json, tsconfig_flags,
 };
 pub use packs::{load_pack, pack_root, render_packs};
 
@@ -123,19 +123,26 @@ pub fn corpus_sha(corpus: &Corpus) -> String {
     out
 }
 
-pub fn pack_language(corpus: &Corpus) -> Language {
-    corpus.rules.first().map(|r| r.language).unwrap_or_default()
+pub fn pack_of(corpus: &Corpus) -> Pack {
+    corpus
+        .rules
+        .first()
+        .map(|r| Pack {
+            language: r.language,
+            module: r.module,
+        })
+        .unwrap_or_else(|| Pack::from(Language::default()))
 }
 
-pub(crate) fn in_pack(language: Language, rel: &str) -> PathBuf {
-    match language.pack_dir() {
-        Some(dir) => Path::new(dir).join(rel),
-        None => PathBuf::from(rel),
+pub(crate) fn in_pack(pack: impl Into<Pack>, rel: &str) -> PathBuf {
+    pack.into().dir().unwrap_or_default().join(rel)
+}
+
+pub(crate) fn pack_title(pack: Pack) -> &'static str {
+    if let Some(Module::Pixi) = pack.module {
+        return "Wieland PixiJS";
     }
-}
-
-pub(crate) fn pack_title(language: Language) -> &'static str {
-    match language {
+    match pack.language {
         Language::Rust => "Wieland",
         Language::Typescript => "Wieland TypeScript",
         Language::Go => "Wieland Go",

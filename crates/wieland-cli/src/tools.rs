@@ -170,6 +170,18 @@ pub fn scratch_dir(name: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+pub fn oxlint_config(dir: &Path, rules: &[wieland_core::Detector]) -> Result<PathBuf, String> {
+    let config = dir.join("oxlintrc.json");
+    write(&config, &wieland_core::compile_oxlintrc(rules))?;
+    if wieland_core::needs_pixi_plugin(rules) {
+        write(
+            &dir.join(wieland_core::PIXI_PLUGIN_FILE),
+            wieland_core::PIXI_PLUGIN,
+        )?;
+    }
+    Ok(config)
+}
+
 pub fn write(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| format!("writing {}: {e}", path.display()))
 }

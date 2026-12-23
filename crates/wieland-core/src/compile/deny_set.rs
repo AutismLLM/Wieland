@@ -1,10 +1,14 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use super::{Artifact, CompileError, in_pack, ordered, pack_language};
+use super::{Artifact, CompileError, in_pack, ordered, pack_of};
 use crate::corpus::Corpus;
 use crate::frontmatter::section_body;
-use crate::rule::{Enforceability, Language, Rule, Severity};
+use crate::rule::{Enforceability, Language, Module, Rule, Severity};
+
+pub const PIXI_PLUGIN_FILE: &str = "wieland-pixi.js";
+pub const PIXI_PLUGIN: &str = include_str!("../../../../tools/pixi/wieland-pixi.js");
+const PIXI_PLUGIN_PREFIX: &str = "wieland-pixi/";
 
 pub struct DenyLint {
     pub lint: String,
@@ -35,6 +39,7 @@ pub struct Detector {
     pub rule_id: String,
     pub title: String,
     pub statement: String,
+    pub module: Option<Module>,
 }
 
 pub const OXLINT_CATEGORIES: [&str; 7] = [
@@ -88,6 +93,7 @@ fn detectors(corpus: &Corpus, pick: impl Fn(&Rule) -> &Vec<String>) -> Vec<Detec
                     rule_id: rule.id.clone(),
                     title: rule.title.clone(),
                     statement: section_body(&rule.body, "Rule").unwrap_or_default(),
+                    module: rule.module,
                 });
             }
         }
@@ -113,7 +119,11 @@ pub fn credo_checks(corpus: &Corpus) -> Vec<Detector> {
 }
 
 pub fn render(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError> {
-    match pack_language(corpus) {
+    let pack = pack_of(corpus);
+    if let Some(module) = pack.module {
+        return Ok(render_module(corpus, sha, module));
+    }
+    match pack.language {
         Language::Rust => render_rust(corpus, sha),
         Language::Typescript => Ok(render_typescript(corpus, sha)),
         Language::Go => Ok(render_go(corpus, sha)),
@@ -160,8 +170,24 @@ fn render_rust(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError
     ])
 }
 
+pub fn needs_pixi_plugin(rules: &[Detector]) -> bool {
+    rules.iter().any(|d| d.name.starts_with(PIXI_PLUGIN_PREFIX))
+}
+
 pub fn oxlintrc_json(rules: &[Detector]) -> String {
-    let mut out = String::from("{\n  \"plugins\": [\"typescript\"],\n  \"categories\": {\n");
+    oxlintrc(rules, None)
+}
+
+fn oxlintrc(rules: &[Detector], extends: Option<&str>) -> String {
+    let mut out = String::from("{\n");
+    if let Some(base) = extends {
+        out.push_str(&format!("  \"extends\": [\"{base}\"],\n"));
+    }
+    out.push_str("  \"plugins\": [\"typescript\"],\n");
+    if needs_pixi_plugin(rules) {
+        out.push_str(&format!("  \"jsPlugins\": [\"./{PIXI_PLUGIN_FILE}\"],\n"));
+    }
+    out.push_str("  \"categories\": {\n");
     let categories: Vec<String> = OXLINT_CATEGORIES
         .iter()
         .map(|c| format!("    \"{c}\": \"off\""))
@@ -211,6 +237,27 @@ fn render_typescript(corpus: &Corpus, sha: &str) -> Vec<Artifact> {
             ),
         },
     ]
+}
+
+fn render_module(corpus: &Corpus, sha: &str, module: Module) -> Vec<Artifact> {
+    let rules = oxlint_rules(corpus);
+    let mut artifacts = vec![
+        Artifact {
+            rel_path: in_pack(module, "deny-set/oxlintrc.json"),
+            contents: oxlintrc(&rules, Some("../../deny-set/oxlintrc.json")),
+        },
+        Artifact {
+            rel_path: in_pack(module, "deny-set/rulemap.tsv"),
+            contents: rulemap(sha, "detector", &[("oxlint::", &rules)]),
+        },
+    ];
+    if needs_pixi_plugin(&rules) {
+        artifacts.push(Artifact {
+            rel_path: in_pack(module, &format!("deny-set/{PIXI_PLUGIN_FILE}")),
+            contents: PIXI_PLUGIN.to_string(),
+        });
+    }
+    artifacts
 }
 
 pub const ERRCHECK_EXCLUDED: [&str; 1] = ["(io.ReadCloser).Close"];

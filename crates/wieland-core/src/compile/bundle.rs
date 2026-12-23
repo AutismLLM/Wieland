@@ -1,13 +1,13 @@
 use super::{
     Artifact, CompileError, L0_TOKEN_BUDGET, approx_tokens, detect_line, in_pack, meta_line,
-    ordered, pack_language, pack_title, tier0,
+    ordered, pack_of, pack_title, tier0,
 };
 use crate::corpus::Corpus;
 use crate::rule::Rule;
 
 pub fn render(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError> {
-    let language = pack_language(corpus);
-    let title = pack_title(language);
+    let pack = pack_of(corpus);
+    let title = pack_title(pack);
     let all = ordered(corpus);
     let core = tier0(corpus);
 
@@ -25,7 +25,7 @@ pub fn render(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError>
     let core_tokens = approx_tokens(&core_txt);
     if core_tokens > L0_TOKEN_BUDGET {
         return Err(CompileError::Budget {
-            artifact: in_pack(language, "core.txt").display().to_string(),
+            artifact: in_pack(pack, "core.txt").display().to_string(),
             tokens: core_tokens,
             budget: L0_TOKEN_BUDGET,
         });
@@ -33,11 +33,11 @@ pub fn render(corpus: &Corpus, sha: &str) -> Result<Vec<Artifact>, CompileError>
 
     Ok(vec![
         Artifact {
-            rel_path: in_pack(language, "all.txt"),
+            rel_path: in_pack(pack, "all.txt"),
             contents: all_txt,
         },
         Artifact {
-            rel_path: in_pack(language, "core.txt"),
+            rel_path: in_pack(pack, "core.txt"),
             contents: core_txt,
         },
     ])

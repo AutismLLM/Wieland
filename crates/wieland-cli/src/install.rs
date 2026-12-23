@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use wieland_core::{Corpus, Language};
+use wieland_core::{Corpus, Pack};
 
 use crate::hook;
 
@@ -40,21 +40,17 @@ pub fn run(rules_dir: &str) -> ExitCode {
 }
 
 fn copy_packs(source: &Path, target: &Path) -> Result<(), String> {
-    for language in [Language::Typescript, Language::Go, Language::Elixir] {
-        let Some(dir) = language.pack_dir() else {
+    for pack in Pack::all() {
+        let Some(dir) = pack.dir() else {
             continue;
         };
-        let from = source.join(dir);
+        let from = source.join(&dir);
         if !from.is_dir() {
             continue;
         }
-        let to = target.join(dir);
+        let to = target.join(&dir);
         let count = copy_markdown(&from, &to)?;
-        println!(
-            "install: {count} {} rules -> {}",
-            language.name(),
-            to.display()
-        );
+        println!("install: {count} {} rules -> {}", pack.name(), to.display());
     }
     Ok(())
 }

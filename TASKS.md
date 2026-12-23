@@ -234,3 +234,25 @@ Plan: `spec/ELIXIR-STACK.md`.
       *Done when:* both skills are listed by Claude Code after install and the L0 rules are inlined in `wieland-elixir`. — verified: `ci/install.sh` installs `wieland-elixir` and `elixir-1-20-patch-notes`; Claude Code lists both; tier-0 rules inlined.
 - [x] **12. Close M11.** `CLAUDE.md`, `README.md`, `spec/ENFORCEMENT.md`, `spec/hooks/SPEC.md` match the code.
       *Done when:* `ci/check.sh` and `ci/check-examples.sh` are green and the M11 exit criteria in `ROADMAP.md` pass. — verified 2026-12-18: ci/check.sh and ci/check-examples.sh green (Rust 278 clean, TS 19, Go 20, Elixir 24).
+
+---
+
+## M12 — PixiJS module
+
+Plan: `spec/PIXI-MODULE.md`.
+
+- [x] **1. Module concept.** Optional frontmatter `module`; `Pack { language, module }`; a module loads, validates, compiles and installs like a pack; its category is reserved.
+      *Done when:* the Rust, TypeScript, Go and Elixir artifacts are byte-identical before and after, and a rule in the wrong place fails with a specific message. — verified: `diff -r` of `dist/` shows only the new `typescript/pixi/`; 5 new core tests.
+- [x] **2. Detectors.** `tools/pixi/wieland-pixi.js` for the pinned oxlint, embedded in the binary; blocking detectors stay silent unless one file proves the mistake.
+      *Done when:* planted mistakes are reported and known-good code is not blocked. — verified: 0 blocking findings in 167 published PixiJS 8 and PixiJS 3D examples; a fake detector name fails `check-detectors`.
+- [x] **3. Rules.** 21 rules: 7 gate, 7 check, 7 judge.
+      *Done when:* `validate` passes, every Do block type-checks against pixi.js 8.24.0, @pixi/3d 0.2.1 and @pixi/sound 6.2.0, every Don't block of a detectable rule is reported by its own detector. — verified by `check-examples --pack pixi`: 21 clean, 14 of 14 reported, no Do block reported.
+- [x] **4. Gate and hook.** Active by the nearest `package.json`; fixtures `gate-pixi-{bad,good}` with a file of false-alarm cases.
+      *Done when:* the hook blocks the bad fixture, is silent on the good one, on the same code without PixiJS in `package.json` and on PixiJS 7; all in `ci/check.sh`. — verified 2026-12-23: `ci/check.sh` green; the installed hook exits 2 on a bad file and 0, silent, on a good one (0.9 s).
+
+---
+
+## Template — Go simulation
+
+- [x] **`templates/go-simulation/`.** Project checks for a `sim/` folder that has to give the same result on every run (import allow-list, map order, goroutines, `select`, package variables, floating point), server timeouts (gosec G112, G114) and written advice for streams. No change to the Go pack or to the target project's `go.mod`.
+      *Done when:* through the hook every planted mistake is reported, a repeatable package, a package outside `sim/` and the rule file pass in silence, and a broken rule file is noticed; all in `ci/check.sh`. — verified 2026-12-23. golangci-lint answers from its cache when only the ruleguard file changed, so the check uses a cache folder named after the content of its rules.

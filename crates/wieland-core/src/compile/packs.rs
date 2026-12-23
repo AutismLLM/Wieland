@@ -2,31 +2,40 @@ use std::path::{Path, PathBuf};
 
 use super::{Artifact, CompileError, render_all};
 use crate::corpus::Corpus;
-use crate::rule::Language;
+use crate::rule::Pack;
 
-pub fn pack_root(rules_root: &Path, language: Language) -> PathBuf {
-    match language.pack_dir() {
+pub fn pack_root(rules_root: &Path, pack: impl Into<Pack>) -> PathBuf {
+    match pack.into().dir() {
         Some(dir) => rules_root.join(dir),
         None => rules_root.to_path_buf(),
     }
 }
 
-pub fn load_pack(rules_root: &Path, language: Language) -> Result<Option<Corpus>, CompileError> {
-    let root = pack_root(rules_root, language);
+pub fn load_pack(rules_root: &Path, pack: impl Into<Pack>) -> Result<Option<Corpus>, CompileError> {
+    let pack = pack.into();
+    let root = pack_root(rules_root, pack);
     if !root.is_dir() {
         return Ok(None);
     }
     let corpus = Corpus::load(&root).map_err(|err| CompileError::Pack {
-        message: format!("loading {} pack: {err}", language.name()),
+        message: format!("loading {} pack: {err}", pack.name()),
     })?;
-    if let Some(stray) = corpus.rules.iter().find(|r| r.language != language) {
+    if let Some(stray) = corpus
+        .rules
+        .iter()
+        .find(|r| r.language != pack.language || r.module != pack.module)
+    {
+        let says = Pack {
+            language: stray.language,
+            module: stray.module,
+        };
         return Err(CompileError::Pack {
             message: format!(
-                "{}: rule `{}` says language {} but sits in the {} pack",
+                "{}: rule `{}` belongs to {} but sits in the {} pack",
                 stray.path.display(),
                 stray.id,
-                stray.language.name(),
-                language.name()
+                says.name(),
+                pack.name()
             ),
         });
     }
@@ -38,8 +47,8 @@ pub fn load_pack(rules_root: &Path, language: Language) -> Result<Option<Corpus>
 
 pub fn render_packs(rules_root: &Path) -> Result<Vec<Artifact>, CompileError> {
     let mut artifacts = Vec::new();
-    for language in Language::ALL {
-        if let Some(corpus) = load_pack(rules_root, language)? {
+    for pack in Pack::all() {
+        if let Some(corpus) = load_pack(rules_root, pack)? {
             artifacts.extend(render_all(&corpus)?);
         }
     }

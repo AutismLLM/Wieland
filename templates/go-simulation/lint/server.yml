@@ -1,0 +1,18 @@
+version: "2"
+run:
+  relative-path-mode: gomod
+output:
+  formats:
+    text:
+      path: stdout
+      print-issued-lines: false
+      colors: false
+  show-stats: false
+linters:
+  default: none
+  enable: [gosec]
+  settings:
+    gosec:
+      includes:
+        - G112
+        - G114

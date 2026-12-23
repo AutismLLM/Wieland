@@ -65,6 +65,14 @@ properties:
       The pack this rule belongs to. Decides the taxonomy file, the version field and which
       detectors are allowed: a rule may only carry its own language's detectors.
 
+  module:
+    type: string
+    enum: [pixi]
+    description: >
+      Optional. The library module inside the language pack this rule belongs to
+      (rules/<language>/<module>/). The gate loads a module only for a project whose nearest
+      package.json depends on the library, so other projects never see its rules.
+
   ts_version:
     type: [string, "null"]
     pattern: "^[0-9]+\\.[0-9]+$"

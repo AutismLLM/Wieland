@@ -186,3 +186,40 @@ fn typescript_pack_renders_under_its_own_dir() {
         .expect("skill emitted");
     assert!(skill.contents.contains("name: wieland-typescript"));
 }
+
+#[test]
+fn the_pixi_module_renders_beside_the_typescript_pack_and_leaves_it_alone() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules");
+    let load = |pack: wieland_core::Pack| {
+        wieland_core::load_pack(&root, pack)
+            .expect("pack loads")
+            .expect("pack is not empty")
+    };
+    let module = render_all(&load(wieland_core::Module::Pixi.into())).expect("module renders");
+    assert!(
+        module
+            .iter()
+            .all(|a| a.rel_path.starts_with("typescript/pixi"))
+    );
+    let config = module
+        .iter()
+        .find(|a| a.rel_path.ends_with("deny-set/oxlintrc.json"))
+        .expect("oxlintrc.json emitted");
+    assert!(
+        config
+            .contents
+            .contains("\"extends\": [\"../../deny-set/oxlintrc.json\"]")
+    );
+    assert!(
+        config
+            .contents
+            .contains("\"wieland-pixi/event-mode\": \"error\"")
+    );
+    assert!(
+        module
+            .iter()
+            .any(|a| a.rel_path.ends_with("deny-set/wieland-pixi.js"))
+    );
+    let base = render_all(&load(wieland_core::Language::Typescript.into())).expect("base renders");
+    assert!(base.iter().all(|a| !a.contents.contains("wieland-pixi")));
+}

@@ -1,0 +1,9 @@
+{
+  "name": "gate-pixi-bad",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@pixi/3d": "0.2.1",
+    "pixi.js": "^8.24.0"
+  }
+}

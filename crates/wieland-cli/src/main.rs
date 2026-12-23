@@ -2,8 +2,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use wieland_core::{
-    Corpus, Language, Target, check_drift, corpus_sha, load_pack, render_packs, validate_corpus,
-    write_artifacts,
+    Corpus, Module, Pack, Target, check_drift, corpus_sha, load_pack, render_packs,
+    validate_corpus, write_artifacts,
 };
 
 mod check_detectors;
@@ -72,6 +72,15 @@ fn cmd_check_examples(args: &[String]) -> ExitCode {
     }
     if pack == "all" || pack == "typescript" {
         match check_examples_ts::run(Path::new(&root)) {
+            Ok(clean) => ok &= clean,
+            Err(err) => {
+                eprintln!("check-examples: {err}");
+                ok = false;
+            }
+        }
+    }
+    if pack == "all" || pack == "pixi" {
+        match check_examples_ts::run_module(Path::new(&root), Module::Pixi) {
             Ok(clean) => ok &= clean,
             Err(err) => {
                 eprintln!("check-examples: {err}");
@@ -156,8 +165,8 @@ fn cmd_compile(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         };
         let mut artifacts = Vec::new();
-        for language in Language::ALL {
-            let corpus = match load_pack(rules_root, language) {
+        for pack in Pack::all() {
+            let corpus = match load_pack(rules_root, pack) {
                 Ok(Some(corpus)) => corpus,
                 Ok(None) => continue,
                 Err(err) => {
@@ -216,7 +225,7 @@ fn print_help() {
         "  compile <target>            write one target for every pack (bundle|claude-code|deny-set)"
     );
     println!(
-        "  compile --all               write all targets for every pack (rules/, rules/typescript/, rules/go/, rules/elixir/)"
+        "  compile --all               write all targets for every pack (rules/, rules/typescript/, rules/typescript/pixi/, rules/go/, rules/elixir/)"
     );
     println!("  compile --all --check       drift gate: fail if dist/ is stale");
     println!("  compile deny-set            emit dist/deny-set/ (clippy.toml + [lints] table)");
@@ -228,7 +237,7 @@ fn print_help() {
     );
     println!("  install [rules-dir]         copy the corpus to ~/.wieland/rules for global use");
     println!(
-        "  check-examples [--pack rust|typescript|go|elixir]  compile-check the Do blocks of every pack"
+        "  check-examples [--pack rust|typescript|pixi|go|elixir]  compile-check the Do blocks of every pack"
     );
     println!(
         "  check-detectors [rules-dir] fail if a corpus detector is unknown to the pinned tools"

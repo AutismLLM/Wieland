@@ -1,0 +1,46 @@
+version: "2"
+run:
+  relative-path-mode: gomod
+  tests: false
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
+output:
+  formats:
+    text:
+      path: stdout
+      print-issued-lines: false
+      colors: false
+  show-stats: false
+linters:
+  default: none
+  enable: [depguard, forbidigo, gocritic]
+  settings:
+    depguard:
+      rules:
+        sim:
+          list-mode: strict
+          allow:
+            - cmp$
+            - errors$
+            - fmt$
+            - maps$
+            - math/bits$
+            - slices$
+            - sort$
+            - strconv$
+            - strings$
+            # Your module path, so that packages under sim/ can use each other.
+            - example.com/app/sim
+    forbidigo:
+      forbid:
+        - pattern: ^(float|complex)(32|64|128)$
+          msg: "floating point can differ between processors: use whole numbers"
+    gocritic:
+      disable-all: true
+      enabled-checks: [ruleguard]
+      settings:
+        ruleguard:
+          rules: ${base-path}/lint/rules/sim.go
+          failOn: all
